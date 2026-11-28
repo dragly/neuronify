@@ -300,7 +300,7 @@ fn kind(world: &World, entity: Entity) -> Option<(Tool, &'static str)> {
     Some((tool, tool.name()))
 }
 
-fn apply_style(style: &mut Style, chrome: &Chrome) {
+pub(super) fn apply_style(style: &mut Style, chrome: &Chrome) {
     style.spacing.slider_rail_height = 4.0;
     style.spacing.item_spacing = vec2(6.0, 2.0);
     let visuals = &mut style.visuals;

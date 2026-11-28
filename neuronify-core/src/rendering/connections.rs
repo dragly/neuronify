@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{Quat, Vec2, Vec3};
 
+use crate::arena::Wheel;
 use crate::components::*;
 use crate::constants::NODE_RADIUS;
 use crate::measurement::frame::{measured, Frame};
@@ -116,7 +117,12 @@ fn collect_wires(
     for corners in picture_wire_corners(world).values() {
         wires.extend(rounded(corners, palette.neutral));
     }
-    for (meter, _) in meters(world) {
+    let wheels: Vec<Entity> = world.query::<Entity>().with::<&Wheel>().iter().collect();
+    for meter in meters(world)
+        .into_iter()
+        .map(|(meter, _)| meter)
+        .chain(wheels)
+    {
         if Frame::of(world, meter).is_some() {
             continue;
         }

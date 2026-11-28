@@ -1,12 +1,14 @@
 use crate::components::*;
 use crate::constants::*;
 use crate::measurement::frame::{measured, Corner, Frame};
-use crate::measurement::voltmeter::{VoltageSeries, Voltmeter, VoltmeterRange};
+use crate::measurement::voltmeter::{ThresholdLine, VoltageSeries, Voltmeter, VoltmeterRange};
 use crate::rendering::colors::{self, Palette};
 use crate::rendering::gpu_types::ConnectionData;
 use hecs::Entity;
 
 const LINE_STRENGTH: f32 = 0.3;
+const THRESHOLD_DASHES: usize = 14;
+const THRESHOLD_DASH: f32 = 0.55;
 
 fn visible_tail<T>(
     oldest_first: impl DoubleEndedIterator<Item = T>,
@@ -31,8 +33,16 @@ fn line(position_a: glam::Vec3, position_b: glam::Vec3, color: glam::Vec3) -> Co
 
 pub fn collect_voltmeter_traces(world: &hecs::World, palette: &Palette) -> Vec<ConnectionData> {
     let mut result = Vec::new();
-    for (voltmeter, (position, size, range)) in world
-        .query::<(Entity, (&Position, &MeterSize, Option<&VoltmeterRange>))>()
+    for (voltmeter, (position, size, range, threshold_line)) in world
+        .query::<(
+            Entity,
+            (
+                &Position,
+                &MeterSize,
+                Option<&VoltmeterRange>,
+                hecs::Satisfies<&ThresholdLine>,
+            ),
+        )>()
         .with::<&Voltmeter>()
         .iter()
     {
@@ -66,6 +76,15 @@ pub fn collect_voltmeter_traces(world: &hecs::World, palette: &Palette) -> Vec<C
                 continue;
             };
             let (low, high) = (range.minimum, range.maximum);
+            let threshold = world
+                .get::<&LeakyNeuron>(*neuron)
+                .ok()
+                .filter(|_| threshold_line)
+                .map(|neuron| neuron.threshold);
+            if let Some(threshold) = threshold {
+                let up = ((threshold - low) / (high - low).max(Millivolts(1e-9))).clamp(0.0, 1.0);
+                result.extend(dashes(&row, up as f32, palette.voltmeter_threshold));
+            }
             let color = palette.measured(world, *neuron);
             result.extend(trace(
                 &row,
@@ -78,6 +97,16 @@ pub fn collect_voltmeter_traces(world: &hecs::World, palette: &Palette) -> Vec<C
         }
     }
     result
+}
+
+fn dashes(row: &Frame, up: f32, color: glam::Vec3) -> Vec<ConnectionData> {
+    (0..THRESHOLD_DASHES)
+        .map(|index| {
+            let start = index as f32 / THRESHOLD_DASHES as f32;
+            let end = start + THRESHOLD_DASH / THRESHOLD_DASHES as f32;
+            line(row.point(start, up), row.point(end, up), color)
+        })
+        .collect()
 }
 
 fn trace(
@@ -284,6 +313,45 @@ mod tests {
                 (highest.x - (row.bottom_left.x + row.height)).abs() < 1e-4,
                 "row {index}"
             );
+        }
+    }
+
+    #[test]
+    fn a_threshold_line_dashes_across_the_chart_at_the_neuron_threshold() {
+        let palette = Theme::default().palette();
+        for marked in [false, true] {
+            let mut world = World::new();
+            let neuron = world.spawn((
+                Position {
+                    position: Vec3::new(-10.0, 0.0, 0.0),
+                },
+                LeakyNeuron::default(),
+                NodeState::default(),
+            ));
+            let voltmeter = Meter::Voltmeter.spawn_measuring(&mut world, neuron, Vec3::ZERO);
+            world
+                .insert_one(
+                    voltmeter,
+                    VoltmeterRange {
+                        minimum: Millivolts(-75.0),
+                        maximum: Millivolts(-50.0),
+                    },
+                )
+                .unwrap();
+            if marked {
+                world.insert_one(voltmeter, ThresholdLine).unwrap();
+            }
+            let frame = Frame::of(&world, voltmeter).unwrap();
+            let dashes: Vec<ConnectionData> = collect_voltmeter_traces(&world, &palette)
+                .into_iter()
+                .filter(|line| line.start_color == palette.voltmeter_threshold)
+                .collect();
+            let expected = if marked { THRESHOLD_DASHES } else { 0 };
+            assert_eq!(dashes.len(), expected);
+            let height = frame.bottom_left.x + 0.8 * frame.height;
+            assert!(dashes
+                .iter()
+                .all(|dash| (dash.position_a.x - height).abs() < 1e-4));
         }
     }
 

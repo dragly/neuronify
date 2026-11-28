@@ -1,14 +1,20 @@
 use hecs::{Component, Entity, EntityBuilder, EntityRef, NoSuchEntity, World};
 use neuronify_engine::{ChannelId, Density};
 
-use super::v20 as copies;
+use super::v21 as copies;
+use crate::arena::{
+    Arena, Food, Leg, Light, LightSensor, Meals, Post, Reed, Route, Side, Stride, Treadmill, Tuck,
+    Vehicle, Walker, Wheel, Whisker,
+};
+use crate::challenges::{Rules, Task};
 use crate::components::*;
+use crate::elements::Element;
 use crate::measurement::firing_rate::{RatePlot, RateSeries};
 use crate::measurement::frame::RowOrder;
 use crate::measurement::loudspeaker::{Loudspeaker, Sound};
 use crate::measurement::spike_detector::SpikeDetector;
 use crate::measurement::voltmeter::{
-    RollingWindow, VoltageMeasurement, VoltageSeries, Voltmeter, VoltmeterRange,
+    RollingWindow, ThresholdLine, VoltageMeasurement, VoltageSeries, Voltmeter, VoltmeterRange,
 };
 use crate::measurement::SpikeTrain;
 use crate::note::{Annotation, Link, NoteSize};
@@ -19,7 +25,7 @@ use crate::stimuli::receptive_field::{ReceptiveField, ReceptiveFieldCell};
 use crate::stimuli::regular_spike_generator::RegularSpikeGenerator;
 use crate::stimuli::touch_sensor::TouchSensor;
 use crate::stimuli::visual_input::{Pattern, VisualInput};
-use crate::stimuli::{CurrentClamp, GeneratorDynamics};
+use crate::stimuli::{CurrentClamp, GeneratorDynamics, Stimulus};
 use crate::tools::ConnectionMode;
 
 schema!(
@@ -79,6 +85,27 @@ schema!(
     ReceptiveFieldCell,
     ConnectionDirection,
     Script,
+    Plasticity,
+    Locked,
+    ChallengePart,
+    ChallengeKey,
+    Arena,
+    Light,
+    Food,
+    Vehicle,
+    Meals,
+    LightSensor,
+    Wheel,
+    ChallengeRules,
+    Route,
+    Post,
+    Whisker,
+    Tuck,
+    Reed,
+    ThresholdLine,
+    Treadmill,
+    Walker,
+    Stride,
 );
 
 pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
@@ -162,6 +189,27 @@ pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
                     convert::<copies::ConnectionDirection, ConnectionDirection>
                 }
                 ComponentId::Script => convert::<copies::Script, Script>,
+                ComponentId::Plasticity => convert::<copies::Plasticity, Plasticity>,
+                ComponentId::Locked => convert::<copies::Locked, Locked>,
+                ComponentId::ChallengePart => convert::<copies::ChallengePart, ChallengePart>,
+                ComponentId::ChallengeKey => convert::<copies::ChallengeKey, ChallengeKey>,
+                ComponentId::Arena => convert::<copies::Arena, Arena>,
+                ComponentId::Light => convert::<copies::Light, Light>,
+                ComponentId::Food => convert::<copies::Food, Food>,
+                ComponentId::Vehicle => convert::<copies::Vehicle, Vehicle>,
+                ComponentId::Meals => convert::<copies::Meals, Meals>,
+                ComponentId::LightSensor => convert::<copies::LightSensor, LightSensor>,
+                ComponentId::Wheel => convert::<copies::Wheel, Wheel>,
+                ComponentId::ChallengeRules => convert::<copies::ChallengeRules, ChallengeRules>,
+                ComponentId::Route => convert::<copies::Route, Route>,
+                ComponentId::Post => convert::<copies::Post, Post>,
+                ComponentId::Whisker => convert::<copies::Whisker, Whisker>,
+                ComponentId::Tuck => convert::<copies::Tuck, Tuck>,
+                ComponentId::Reed => convert::<copies::Reed, Reed>,
+                ComponentId::ThresholdLine => convert::<copies::ThresholdLine, ThresholdLine>,
+                ComponentId::Treadmill => convert::<copies::Treadmill, Treadmill>,
+                ComponentId::Walker => convert::<copies::Walker, Walker>,
+                ComponentId::Stride => convert::<copies::Stride, Stride>,
             };
             convert(&entity, &mut components);
         }
@@ -265,6 +313,18 @@ same_fields! {
     PendingEvents { adaptation, burst, fire }
     CompartmentSoma { threshold }
     Script { presses }
+    Plasticity {
+        potentiation, depression, potentiation_window, depression_window, ceiling, weight,
+        arrivals, arrived_at, firings, fired_at
+    }
+    ChallengeKey { id, version }
+    Arena { half_width }
+    Light { position }
+    Food { grows_back }
+    Meals { eaten, random }
+    Leg { straight, turn }
+    Tuck { vehicle }
+    Stride { vehicle }
 }
 
 same_variants! {
@@ -280,6 +340,180 @@ same_variants! {
     RowOrder { Height, Connection }
     ConnectionMode { One, Chain, FanOut }
     ConnectionDirection { Both, Inputs, Outputs }
+    Side { Left, Right }
+    Stimulus {
+        CurrentSource, AlternatingCurrentSource, TouchSensor, RegularSpikeGenerator,
+        PoissonGenerator, VisualInput, ReceptiveField
+    }
+}
+
+impl From<copies::ThresholdLine> for ThresholdLine {
+    fn from(_: copies::ThresholdLine) -> Self {
+        ThresholdLine
+    }
+}
+
+impl From<copies::Locked> for Locked {
+    fn from(_: copies::Locked) -> Self {
+        Locked
+    }
+}
+
+impl From<copies::ChallengePart> for ChallengePart {
+    fn from(copies::ChallengePart(part): copies::ChallengePart) -> Self {
+        ChallengePart(part)
+    }
+}
+
+impl From<copies::ChallengeRules> for ChallengeRules {
+    fn from(copies::ChallengeRules(rules): copies::ChallengeRules) -> Self {
+        let copies::Rules {
+            name,
+            goal,
+            task,
+            duration,
+            stars,
+            elements,
+        } = rules;
+        ChallengeRules(Rules {
+            name,
+            goal,
+            task: task.into(),
+            duration,
+            stars,
+            elements: elements.into_iter().map(Element::from).collect(),
+        })
+    }
+}
+
+impl From<copies::Task> for Task {
+    fn from(copy: copies::Task) -> Self {
+        match copy {
+            copies::Task::Relay => Task::Relay,
+            copies::Task::Coincidence => Task::Coincidence,
+            copies::Task::Rhythm { rate } => Task::Rhythm { rate },
+            copies::Task::Learning => Task::Learning,
+            copies::Task::FindFood => Task::FindFood,
+            copies::Task::Forage { food } => Task::Forage { food },
+        }
+    }
+}
+
+impl From<copies::Element> for Element {
+    fn from(copy: copies::Element) -> Self {
+        match copy {
+            copies::Element::ExcitatoryNeuron => Element::ExcitatoryNeuron,
+            copies::Element::InhibitoryNeuron => Element::InhibitoryNeuron,
+            copies::Element::AdaptiveNeuron => Element::AdaptiveNeuron,
+            copies::Element::BurstNeuron => Element::BurstNeuron,
+            copies::Element::Stimulus(stimulus) => Element::Stimulus(stimulus.into()),
+            copies::Element::Note => Element::Note,
+        }
+    }
+}
+
+impl From<copies::Vehicle> for Vehicle {
+    fn from(copies::Vehicle { position, heading }: copies::Vehicle) -> Self {
+        Vehicle {
+            position,
+            heading,
+            ..Vehicle::default()
+        }
+    }
+}
+
+impl From<copies::LightSensor> for LightSensor {
+    fn from(
+        copies::LightSensor {
+            vehicle,
+            side,
+            full_light_rate,
+        }: copies::LightSensor,
+    ) -> Self {
+        LightSensor {
+            vehicle,
+            side: side.into(),
+            full_light_rate,
+        }
+    }
+}
+
+impl From<copies::Wheel> for Wheel {
+    fn from(
+        copies::Wheel {
+            vehicle,
+            side,
+            rate,
+        }: copies::Wheel,
+    ) -> Self {
+        Wheel {
+            vehicle,
+            side: side.into(),
+            rate,
+            turned: Default::default(),
+            heard: Default::default(),
+        }
+    }
+}
+
+impl From<copies::Route> for Route {
+    fn from(
+        copies::Route {
+            start,
+            heading,
+            legs,
+            speed,
+        }: copies::Route,
+    ) -> Self {
+        Route {
+            start,
+            heading,
+            legs: legs.into_iter().map(Leg::from).collect(),
+            speed,
+            ..Route::default()
+        }
+    }
+}
+
+impl From<copies::Post> for Post {
+    fn from(copies::Post { position }: copies::Post) -> Self {
+        Post {
+            position,
+            ..Post::default()
+        }
+    }
+}
+
+impl From<copies::Treadmill> for Treadmill {
+    fn from(copies::Treadmill { back, front, speed }: copies::Treadmill) -> Self {
+        Treadmill {
+            back,
+            front,
+            speed,
+            ..Treadmill::default()
+        }
+    }
+}
+
+impl From<copies::Walker> for Walker {
+    fn from(copies::Walker { stride }: copies::Walker) -> Self {
+        Walker {
+            stride,
+            ..Walker::default()
+        }
+    }
+}
+
+impl From<copies::Reed> for Reed {
+    fn from(copies::Reed { tip }: copies::Reed) -> Self {
+        Reed { tip, flat: None }
+    }
+}
+
+impl From<copies::Whisker> for Whisker {
+    fn from(copies::Whisker { vehicle, side }: copies::Whisker) -> Self {
+        Whisker::new(vehicle, side.into())
+    }
 }
 
 impl From<copies::VoltageSeries> for VoltageSeries {

@@ -724,7 +724,11 @@ pub fn debug_view() -> Option<String> {
     search_parameter("debug")
 }
 
-fn search_parameter(name: &str) -> Option<String> {
+pub fn challenge_parameter() -> Option<String> {
+    search_parameter("challenge")
+}
+
+pub(crate) fn search_parameter(name: &str) -> Option<String> {
     let search = web_sys::window()?.location().search().ok()?;
     web_sys::UrlSearchParams::new_with_str(&search)
         .ok()?

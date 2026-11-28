@@ -6,7 +6,7 @@ use crate::input::midpoint;
 use crate::rendering::Bounds;
 
 const MIN_DISTANCE: f32 = 5.0;
-const MAX_DISTANCE: f32 = 200.0;
+const MAX_DISTANCE: f32 = 400.0;
 const DEFAULT_DISTANCE: f32 = 50.0;
 const EMPTY_SCENE_DISTANCE: f32 = 2.0 * DEFAULT_DISTANCE;
 const FIELD_OF_VIEW_DEGREES: f32 = 40.0;

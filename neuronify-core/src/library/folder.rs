@@ -14,17 +14,17 @@ pub struct Store {
 }
 
 #[cfg(target_os = "windows")]
-fn data_directory() -> Option<PathBuf> {
+pub fn data_directory() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Neuronify"))
 }
 
 #[cfg(target_os = "macos")]
-fn data_directory() -> Option<PathBuf> {
+pub fn data_directory() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/Neuronify"))
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn data_directory() -> Option<PathBuf> {
+pub fn data_directory() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .filter(|directory| !directory.is_empty())
         .map(PathBuf::from)
@@ -33,8 +33,8 @@ fn data_directory() -> Option<PathBuf> {
 }
 
 impl Store {
-    pub fn in_data_directory() -> Option<Store> {
-        Some(Store::new(data_directory()?.join("simulations")))
+    pub fn in_data_directory(shelf: super::Shelf) -> Option<Store> {
+        Some(Store::new(data_directory()?.join(shelf.folder())))
     }
 
     pub fn new(directory: PathBuf) -> Store {
@@ -211,7 +211,7 @@ fn name_of(file_name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::{Autosave, Library};
+    use crate::library::{Autosave, Library, Shelf};
 
     struct TemporaryDirectory(PathBuf);
 
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn a_failed_rename_keeps_the_old_name_and_says_why() {
         let directory = TemporaryDirectory::new("rename");
-        let mut library = Library::in_folder(Store::new(directory.0.clone()));
+        let mut library = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         let id = library.create("Leaky", "", vec![1]);
         std::fs::remove_file(directory.0.join(file_name("Leaky"))).unwrap();
 
@@ -292,7 +292,7 @@ mod tests {
     fn a_failed_write_is_reported() {
         let directory = TemporaryDirectory::new("write");
         std::fs::write(&directory.0, b"not a folder").unwrap();
-        let mut library = Library::in_folder(Store::new(directory.0.clone()));
+        let mut library = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
 
         library.create("Leaky", "", vec![1]);
 
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn simulations_survive_a_restart() {
         let directory = TemporaryDirectory::new("restart");
-        let mut library = Library::in_folder(Store::new(directory.0.clone()));
+        let mut library = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         let kept = library.create("Tutorial 1: Intro", "", vec![1, 2, 3]);
         let renamed = library.create("Leaky", "", vec![4]);
         let deleted = library.create("Burst", "", vec![5]);
@@ -312,7 +312,7 @@ mod tests {
         library.edit_details(&renamed, "Renamed", "");
         library.delete(&deleted);
 
-        let reopened = Library::in_folder(Store::new(directory.0.clone()));
+        let reopened = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         let mut saved: Vec<(&str, &[u8])> = reopened
             .simulations()
             .iter()
@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn a_file_renamed_by_hand_keeps_its_name_and_its_file() {
         let directory = TemporaryDirectory::new("by-hand");
-        let mut library = Library::in_folder(Store::new(directory.0.clone()));
+        let mut library = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         library.create("Leaky", "", file("Leaky"));
         std::fs::rename(
             directory.0.join("Leaky.neuronify"),
@@ -359,7 +359,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut reopened = Library::in_folder(Store::new(directory.0.clone()));
+        let mut reopened = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         let simulation = reopened.simulations()[0].clone();
         assert_eq!(simulation.name, "Leaky");
         Autosave::saved(&reopened, simulation.id).save(&mut reopened, file("Leaky"));
@@ -372,7 +372,7 @@ mod tests {
         let directory = TemporaryDirectory::new("overwrite");
         std::fs::create_dir_all(&directory.0).unwrap();
         std::fs::write(directory.0.join("Other.neuronify"), file("Leaky")).unwrap();
-        let mut library = Library::in_folder(Store::new(directory.0.clone()));
+        let mut library = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
 
         library.create("Other", "", file("Other"));
         let renamed = library.create("Burst", "", file("Burst"));
@@ -386,7 +386,7 @@ mod tests {
                 "other 2 2.neuronify"
             ]
         );
-        let reopened = Library::in_folder(Store::new(directory.0.clone()));
+        let reopened = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         let mut names: Vec<&str> = reopened
             .simulations()
             .iter()
@@ -399,11 +399,11 @@ mod tests {
     #[test]
     fn changing_only_the_case_of_a_name_renames_the_file() {
         let directory = TemporaryDirectory::new("case");
-        let mut library = Library::in_folder(Store::new(directory.0.clone()));
+        let mut library = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         let id = library.create("Leaky", "", file("Leaky"));
         library.edit_details(&id, "leaky", "Leaks.");
         assert_eq!(files_in(&directory.0), ["leaky.neuronify"]);
-        let reopened = Library::in_folder(Store::new(directory.0.clone()));
+        let reopened = Library::in_folder(Store::new(directory.0.clone()), Shelf::Simulations);
         let simulation = &reopened.simulations()[0];
         assert_eq!(
             (simulation.name.as_str(), simulation.description.as_str()),

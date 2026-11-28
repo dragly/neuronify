@@ -9,17 +9,18 @@ use std::sync::Arc;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, Utc};
 use egui::text::LayoutJob;
 use egui::{
-    pos2, vec2, Align, Align2, Color32, CursorIcon, FontId, Galley, Key, Layout, Painter, Rect,
+    pos2, vec2, Align, Align2, Color32, CursorIcon, FontId, Galley, Id, Key, Layout, Painter, Rect,
     Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextWrapMode, Ui, Vec2, WidgetInfo,
     WidgetType,
 };
 use hecs::World;
 
+use crate::challenges::{self, Challenge, Progress, LADDER};
 use crate::components::{Milliseconds, Seconds};
 use crate::examples::{Example, EXAMPLE_CATEGORIES};
 use crate::gui::icons::{paint_icon, Icon};
 use crate::gui::text_field::{show_keyboard_on_tap, Lines};
-use crate::library::{Library, SavedSimulation};
+use crate::library::{Library, SavedSimulation, Shelf};
 use crate::links;
 use crate::rendering::Theme;
 use dialogs::Dialogs;
@@ -99,6 +100,68 @@ const FOLDER_SHEET_STEP: Vec2 = vec2(4.0, 5.0);
 const STILL_DRAWING_MICROSECONDS_PER_FRAME: i64 = 2000;
 const YOUR_SIMULATIONS: &str = "Your simulations";
 const EXAMPLES: &str = "Examples";
+const CHALLENGES: &str = "Challenges";
+const OWN_CHALLENGES: &str = "Your challenges";
+const LOCKED: &str = "Earn more stars to open this one.";
+const NEW_SOLUTION: &str = "New solution";
+const NEW_CHALLENGE: &str = "New challenge";
+const EDIT_CHALLENGE: &str = "Edit challenge";
+const EDIT_COPY: &str = "Edit a copy";
+const NOT_SOLVED: &str = "Not solved yet";
+
+pub struct Libraries<'a> {
+    pub simulations: &'a mut Library,
+    pub solutions: &'a mut Library,
+    pub challenges: &'a mut Library,
+}
+
+impl Libraries<'_> {
+    pub fn of(&mut self, shelf: Shelf) -> &mut Library {
+        match shelf {
+            Shelf::Simulations => self.simulations,
+            Shelf::Solutions => self.solutions,
+            Shelf::Challenges => self.challenges,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChallengeRef {
+    BuiltIn(usize),
+    Own(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum PageKind {
+    #[default]
+    Overview,
+    Section(Section),
+    Challenge {
+        challenge: ChallengeRef,
+        from: Option<Section>,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Page(PageKind);
+
+impl ChallengeRef {
+    fn home(&self) -> Section {
+        match self {
+            ChallengeRef::BuiltIn(_) => Section::Challenges,
+            ChallengeRef::Own(_) => Section::OwnChallenges,
+        }
+    }
+}
+
+impl Page {
+    pub fn of_challenge(challenge: ChallengeRef) -> Page {
+        Page(PageKind::Challenge {
+            challenge,
+            from: None,
+        })
+    }
+}
 
 pub enum LandingChoice {
     NewSimulation,
@@ -115,31 +178,48 @@ pub enum LandingChoice {
     },
     BackToSimulation,
     About,
+    NewSolution(ChallengeRef),
+    Solution(String),
+    NewChallenge,
+    EditChallenge(ChallengeRef),
 }
 
 #[derive(Clone, Copy)]
 enum Card {
     NewSimulation,
     Saved(usize),
+    Challenge(usize),
     Example { category: usize, index: usize },
     More { section: Section, hidden: usize },
     Folder { category: usize },
+    ChallengeFolder,
+    OwnFolder,
+    NewChallenge,
+    Own(usize),
+    NewSolution,
+    Solution(usize),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Section {
     Yours,
+    Challenges,
+    OwnChallenges,
     Examples(usize),
 }
 
 impl Section {
     fn all() -> impl Iterator<Item = Section> {
-        std::iter::once(Section::Yours).chain((0..EXAMPLE_CATEGORIES.len()).map(Section::Examples))
+        [Section::Yours, Section::Challenges, Section::OwnChallenges]
+            .into_iter()
+            .chain((0..EXAMPLE_CATEGORIES.len()).map(Section::Examples))
     }
 
     fn title(self) -> &'static str {
         match self {
             Section::Yours => YOUR_SIMULATIONS,
+            Section::Challenges => CHALLENGES,
+            Section::OwnChallenges => OWN_CHALLENGES,
             Section::Examples(category) => EXAMPLE_CATEGORIES[category].name,
         }
     }
@@ -148,19 +228,27 @@ impl Section {
 enum Picked {
     Card(Card),
     Section(Section),
-    Overview,
+    Back,
     BackToSimulation,
     About,
+    Edit,
 }
 
 enum CardAction {
-    Rename(usize),
-    Delete(usize),
+    Rename(Shelf, usize),
+    Delete(Shelf, usize),
 }
 
 struct ExampleCard {
     example: &'static Example,
     preview: Preview,
+}
+
+struct ChallengeCard {
+    preview: Preview,
+    stars: u8,
+    best: Option<String>,
+    open: bool,
 }
 
 struct SavedCard {
@@ -169,6 +257,7 @@ struct SavedCard {
     description: String,
     modified: DateTime<Utc>,
     preview: Result<Preview, Unopenable>,
+    challenge: Option<Challenge>,
 }
 
 enum Unopenable {
@@ -179,8 +268,12 @@ enum Unopenable {
 impl SavedCard {
     fn new(simulation: &SavedSimulation) -> SavedCard {
         let bytes = &simulation.bytes;
+        let mut challenge = None;
         let preview = match crate::serialization::load(bytes) {
-            Ok(saved) => Ok(Preview::new(saved.world, saved.time)),
+            Ok(saved) => {
+                challenge = challenges::of(&saved.world);
+                Ok(Preview::new(saved.world, saved.time))
+            }
             Err(_) if crate::serialization::is_too_new(bytes) => Err(Unopenable::TooNew {
                 app: crate::serialization::meta(bytes)
                     .map(|meta| meta.app)
@@ -194,6 +287,7 @@ impl SavedCard {
             description: simulation.description.clone(),
             modified: simulation.modified,
             preview,
+            challenge,
         }
     }
 
@@ -205,12 +299,54 @@ impl SavedCard {
     }
 }
 
+#[derive(Default)]
+struct Shelved {
+    cards: Vec<SavedCard>,
+    revision: Option<u64>,
+}
+
+impl Shelved {
+    fn follow(&mut self, library: &Library) {
+        if self.revision == Some(library.revision()) {
+            return;
+        }
+        self.revision = Some(library.revision());
+        let mut previous = std::mem::take(&mut self.cards);
+        self.cards = library
+            .simulations()
+            .iter()
+            .map(|simulation| {
+                let unchanged = previous.iter().position(|card| {
+                    card.id == simulation.id && card.modified == simulation.modified
+                });
+                match unchanged {
+                    Some(index) => SavedCard {
+                        name: simulation.name.clone(),
+                        description: simulation.description.clone(),
+                        ..previous.swap_remove(index)
+                    },
+                    None => SavedCard::new(simulation),
+                }
+            })
+            .collect();
+    }
+
+    fn find(&self, id: &str) -> Option<usize> {
+        self.cards.iter().position(|card| card.id == id)
+    }
+}
+
 pub struct LandingScreen {
     examples_by_category: Vec<Vec<ExampleCard>>,
+    challenges: Vec<ChallengeCard>,
     saved: Vec<SavedCard>,
     library_revision: Option<u64>,
+    own: Shelved,
+    solutions: Shelved,
+    progress: Progress,
     dialogs: Dialogs,
-    section: Option<Section>,
+    page: PageKind,
+    folded: bool,
     can_go_back: bool,
     theme: Theme,
     still_drawing_deadline: Option<DateTime<Utc>>,
@@ -237,12 +373,26 @@ impl LandingScreen {
                     .collect()
             })
             .collect();
+        let challenges = LADDER
+            .iter()
+            .map(|challenge| ChallengeCard {
+                preview: Preview::new(challenge.world().unwrap_or_default(), Milliseconds::ZERO),
+                stars: 0,
+                best: None,
+                open: false,
+            })
+            .collect();
         LandingScreen {
             examples_by_category,
+            challenges,
             saved: Vec::new(),
             library_revision: None,
+            own: Shelved::default(),
+            solutions: Shelved::default(),
+            progress: Progress::default(),
             dialogs: Dialogs::default(),
-            section: None,
+            page: PageKind::Overview,
+            folded: false,
             can_go_back,
             theme: Theme::default(),
             still_drawing_deadline: None,
@@ -255,26 +405,47 @@ impl LandingScreen {
         }
     }
 
+    pub fn at(mut self, page: Page) -> LandingScreen {
+        self.page = page.0;
+        self
+    }
+
+    pub fn page(&self) -> Page {
+        Page(self.page.clone())
+    }
+
+    fn scroll_id(&self) -> Id {
+        Id::new(("landing page", format!("{:?}", self.page)))
+    }
+
     fn previews(&mut self) -> impl Iterator<Item = &mut Preview> {
         let saved = self
             .saved
             .iter_mut()
+            .chain(self.own.cards.iter_mut())
+            .chain(self.solutions.cards.iter_mut())
             .filter_map(|card| card.preview.as_mut().ok());
         let examples = self
             .examples_by_category
             .iter_mut()
             .flatten()
             .map(|card| &mut card.preview);
-        saved.chain(examples)
+        let challenges = self.challenges.iter_mut().map(|card| &mut card.preview);
+        saved.chain(examples).chain(challenges)
     }
 
     pub fn show(
         &mut self,
         context: &egui::Context,
         theme: Theme,
-        library: &mut Library,
+        mut libraries: Libraries,
+        progress: &Progress,
     ) -> Option<LandingChoice> {
-        self.follow(library);
+        self.follow(libraries.simulations);
+        self.own.follow(libraries.challenges);
+        self.solutions.follow(libraries.solutions);
+        self.follow_progress(progress);
+        self.leave_missing_challenge();
         for preview in self.previews() {
             preview.on_screen = false;
         }
@@ -282,12 +453,13 @@ impl LandingScreen {
         self.theme = theme;
         self.still_drawing_deadline =
             Some(Utc::now() + Duration::microseconds(STILL_DRAWING_MICROSECONDS_PER_FRAME));
+        let scroll_id = self.scroll_id();
         #[allow(deprecated)]
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Colors::of(theme).background))
             .show(context, |ui| {
                 ScrollArea::vertical()
-                    .id_salt(self.section)
+                    .id_salt(scroll_id)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let width =
@@ -302,25 +474,53 @@ impl LandingScreen {
                     });
             });
         let dialog_was_open = self.dialogs.is_open();
-        self.dialogs.show(context, Colors::of(theme), library);
+        if let Some((shelf, id)) = self
+            .dialogs
+            .show(context, Colors::of(theme), &mut libraries)
+        {
+            self.deleted(&mut libraries, shelf, &id);
+        }
         if !dialog_was_open && context.input(|input| input.key_pressed(Key::Escape)) {
-            if self.section.is_some() {
-                picked = Some(Picked::Overview);
+            if self.page != PageKind::Overview {
+                picked = Some(Picked::Back);
             } else if self.can_go_back {
                 picked = Some(Picked::BackToSimulation);
             }
         }
-        match picked? {
+        self.choose(picked?, &libraries)
+    }
+
+    fn choose(&mut self, picked: Picked, libraries: &Libraries) -> Option<LandingChoice> {
+        let from = match &self.page {
+            PageKind::Section(section) => Some(*section),
+            _ => None,
+        };
+        match picked {
             Picked::Section(section) | Picked::Card(Card::More { section, .. }) => {
-                self.section = Some(section);
+                self.page = PageKind::Section(section);
+                None
+            }
+            Picked::Card(Card::ChallengeFolder) => {
+                self.page = PageKind::Section(Section::Challenges);
+                None
+            }
+            Picked::Card(Card::OwnFolder) => {
+                self.page = PageKind::Section(Section::OwnChallenges);
                 None
             }
             Picked::Card(Card::Folder { category }) => {
-                self.section = Some(Section::Examples(category));
+                self.page = PageKind::Section(Section::Examples(category));
                 None
             }
-            Picked::Overview => {
-                self.section = None;
+            Picked::Back => {
+                self.page = match &self.page {
+                    PageKind::Challenge { challenge, from } => match (from, self.folded) {
+                        (Some(section), _) => PageKind::Section(*section),
+                        (None, true) => PageKind::Section(challenge.home()),
+                        (None, false) => PageKind::Overview,
+                    },
+                    _ => PageKind::Overview,
+                };
                 None
             }
             Picked::Card(Card::NewSimulation) => Some(LandingChoice::NewSimulation),
@@ -330,7 +530,7 @@ impl LandingScreen {
                     return None;
                 }
                 let id = self.saved[index].id.clone();
-                let simulation = library.get(&id)?;
+                let simulation = libraries.simulations.get(&id)?;
                 let saved = crate::serialization::load(&simulation.bytes).ok()?;
                 Some(LandingChoice::Saved {
                     id,
@@ -351,8 +551,105 @@ impl LandingScreen {
                     world: Box::new(world),
                 })
             }
+            Picked::Card(Card::Challenge(index)) => {
+                if self.challenges[index].open {
+                    self.page = PageKind::Challenge {
+                        challenge: ChallengeRef::BuiltIn(index),
+                        from,
+                    };
+                }
+                None
+            }
+            Picked::Card(Card::Own(index)) => {
+                let card = &self.own.cards[index];
+                if let Err(Unopenable::TooNew { app }) = &card.preview {
+                    self.dialogs.too_new(app);
+                    return None;
+                }
+                self.page = PageKind::Challenge {
+                    challenge: ChallengeRef::Own(card.id.clone()),
+                    from,
+                };
+                None
+            }
+            Picked::Card(Card::NewChallenge) => Some(LandingChoice::NewChallenge),
+            Picked::Card(Card::NewSolution) => match &self.page {
+                PageKind::Challenge { challenge, .. } => {
+                    Some(LandingChoice::NewSolution(challenge.clone()))
+                }
+                _ => None,
+            },
+            Picked::Card(Card::Solution(index)) => {
+                let card = &self.solutions.cards[index];
+                if let Err(Unopenable::TooNew { app }) = &card.preview {
+                    self.dialogs.too_new(app);
+                    return None;
+                }
+                Some(LandingChoice::Solution(card.id.clone()))
+            }
+            Picked::Edit => match &self.page {
+                PageKind::Challenge { challenge, .. } => {
+                    Some(LandingChoice::EditChallenge(challenge.clone()))
+                }
+                _ => None,
+            },
             Picked::BackToSimulation => Some(LandingChoice::BackToSimulation),
             Picked::About => Some(LandingChoice::About),
+        }
+    }
+
+    fn leave_missing_challenge(&mut self) {
+        let missing = match &self.page {
+            PageKind::Challenge {
+                challenge: ChallengeRef::Own(id),
+                ..
+            } => self.own.revision.is_some() && self.own.find(id).is_none(),
+            PageKind::Challenge {
+                challenge: ChallengeRef::BuiltIn(index),
+                ..
+            } => *index >= self.challenges.len(),
+            _ => false,
+        };
+        if missing {
+            self.page = PageKind::Section(Section::OwnChallenges);
+        }
+    }
+
+    fn deleted(&mut self, libraries: &mut Libraries, shelf: Shelf, id: &str) {
+        if shelf != Shelf::Challenges {
+            return;
+        }
+        let Some(challenge) = self
+            .own
+            .find(id)
+            .and_then(|index| self.own.cards[index].challenge.as_ref())
+            .map(|challenge| challenge.id)
+        else {
+            return;
+        };
+        let solutions: Vec<String> = self
+            .solutions
+            .cards
+            .iter()
+            .filter(|card| card.challenge.as_ref().map(|c| c.id) == Some(challenge))
+            .map(|card| card.id.clone())
+            .collect();
+        for solution in solutions {
+            libraries.solutions.delete(&solution);
+        }
+    }
+
+    fn follow_progress(&mut self, progress: &Progress) {
+        let open = progress.unlocked();
+        for ((card, challenge), open) in self.challenges.iter_mut().zip(LADDER.iter()).zip(open) {
+            card.stars = progress.stars(challenge);
+            card.best = progress
+                .best_score(challenge)
+                .map(|best| challenge.score().format(best));
+            card.open = open;
+        }
+        if self.progress != *progress {
+            self.progress = progress.clone();
         }
     }
 
@@ -382,16 +679,18 @@ impl LandingScreen {
     }
 
     fn contents(&mut self, ui: &mut Ui, width: f32) -> Option<Picked> {
-        match self.section {
-            Some(section) => self.section_page(ui, width, section),
-            None => self.overview(ui, width),
+        self.folded = columns(width) == 2;
+        match self.page.clone() {
+            PageKind::Section(section) => self.section_page(ui, width, section),
+            PageKind::Challenge { challenge, .. } => self.challenge_page(ui, width, &challenge),
+            PageKind::Overview => self.overview(ui, width),
         }
     }
 
     fn overview(&mut self, ui: &mut Ui, width: f32) -> Option<Picked> {
         let colors = Colors::of(self.theme);
         let mut picked = None;
-        ui.add_space(if columns(width) == 2 { 24.0 } else { 40.0 });
+        ui.add_space(if columns(width) == 2 { 16.0 } else { 40.0 });
         ui.horizontal(|ui| {
             ui.label(RichText::new("Neuronify").size(34.0).color(colors.text));
             if self.can_go_back {
@@ -470,9 +769,13 @@ impl LandingScreen {
 
     fn folders(&mut self, ui: &mut Ui, width: f32) -> Option<Picked> {
         heading(ui, Colors::of(self.theme), width, EXAMPLES);
-        let folders: Vec<Card> = (0..self.examples_by_category.len())
-            .filter(|&category| !self.examples_by_category[category].is_empty())
-            .map(|category| Card::Folder { category })
+        let folders: Vec<Card> = [Card::ChallengeFolder, Card::OwnFolder]
+            .into_iter()
+            .chain(
+                (0..self.examples_by_category.len())
+                    .filter(|&category| !self.examples_by_category[category].is_empty())
+                    .map(|category| Card::Folder { category }),
+            )
             .collect();
         self.card_grid(ui, width, &folders, FOLDER_THUMBNAIL_ASPECT)
             .map(Picked::Card)
@@ -483,7 +786,7 @@ impl LandingScreen {
         let mut picked = None;
         ui.add_space(16.0);
         if back(ui, colors).clicked() {
-            picked = Some(Picked::Overview);
+            picked = Some(Picked::Back);
         }
         ui.add_space(4.0);
         ui.label(RichText::new(section.title()).size(34.0).color(colors.text));
@@ -496,10 +799,146 @@ impl LandingScreen {
         picked
     }
 
+    fn shelved(&self, shelf: Shelf) -> &[SavedCard] {
+        match shelf {
+            Shelf::Simulations => &self.saved,
+            Shelf::Solutions => &self.solutions.cards,
+            Shelf::Challenges => &self.own.cards,
+        }
+    }
+
+    fn page_challenge(&self, challenge: &ChallengeRef) -> Option<Challenge> {
+        match challenge {
+            ChallengeRef::BuiltIn(index) => LADDER.get(*index).cloned(),
+            ChallengeRef::Own(id) => {
+                let card = &self.own.cards[self.own.find(id)?];
+                let mut challenge = card.challenge.clone()?;
+                challenge.rules.name = card.name.clone();
+                Some(challenge)
+            }
+        }
+    }
+
+    fn solution_cards(&self, challenge: &Challenge) -> Vec<Card> {
+        std::iter::once(Card::NewSolution)
+            .chain(
+                self.solutions
+                    .cards
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, card)| card.challenge.as_ref().map(|c| c.id) == Some(challenge.id))
+                    .map(|(index, _)| Card::Solution(index)),
+            )
+            .collect()
+    }
+
+    fn challenge_page(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        reference: &ChallengeRef,
+    ) -> Option<Picked> {
+        let colors = Colors::of(self.theme);
+        let chrome = crate::gui::chrome(self.theme);
+        let mut picked = None;
+        ui.add_space(16.0);
+        if back(ui, colors).clicked() {
+            picked = Some(Picked::Back);
+        }
+        let Some(challenge) = self.page_challenge(reference) else {
+            return picked;
+        };
+        ui.add_space(4.0);
+        let stars = self.progress.stars(&challenge);
+        let star_radius = 13.0;
+        let stars_width = 6.0 * star_radius + 2.0 * 3.0;
+        let mut name = LayoutJob::simple(
+            challenge.name().to_owned(),
+            FontId::proportional(34.0),
+            colors.text,
+            width - stars_width - 16.0,
+        );
+        name.wrap.max_rows = 2;
+        let name = ui.painter().layout_job(name);
+        let (title, _) = ui.allocate_exact_size(
+            vec2(width, name.size().y.max(2.0 * star_radius)),
+            Sense::hover(),
+        );
+        ui.painter().galley(title.min, name, colors.text);
+        crate::gui::paint_stars(
+            ui.painter(),
+            pos2(
+                title.right() - stars_width + star_radius,
+                title.top() + 22.0,
+            ),
+            star_radius,
+            stars,
+            chrome,
+        );
+        ui.add_space(8.0);
+        let text_width = width.min(640.0);
+        if !challenge.goal().trim().is_empty() {
+            paragraph(ui, challenge.goal(), 16.0, colors.subtext, text_width);
+            ui.add_space(10.0);
+        }
+        paragraph(ui, &challenge.requirement(), 16.0, colors.text, text_width);
+        ui.add_space(8.0);
+        crate::gui::star_goals(ui, &challenge, stars, 15.0, chrome);
+        ui.add_space(6.0);
+        paragraph(ui, &challenge.counting(), 13.5, colors.subtext, text_width);
+        ui.add_space(14.0);
+        let best = match self.progress.best_score(&challenge) {
+            Some(best) => format!("Best {}", challenge.score().format(best)),
+            None => NOT_SOLVED.to_owned(),
+        };
+        let row = vec2(ui.available_width(), 36.0);
+        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+            ui.label(RichText::new(best).size(15.0).color(colors.subtext));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = match reference {
+                    ChallengeRef::BuiltIn(_) => EDIT_COPY,
+                    ChallengeRef::Own(_) => EDIT_CHALLENGE,
+                };
+                let button = egui::Button::new(RichText::new(label).size(15.0).color(colors.text))
+                    .fill(colors.surface)
+                    .corner_radius(CARD_RADIUS)
+                    .min_size(vec2(0.0, 36.0));
+                if ui.add(button).clicked() {
+                    picked = Some(Picked::Edit);
+                }
+            });
+        });
+        ui.add_space(20.0);
+        let cards = self.solution_cards(&challenge);
+        if let Some(card) = self.card_grid(ui, width, &cards, THUMBNAIL_ASPECT) {
+            picked = Some(Picked::Card(card));
+        }
+        ui.add_space(40.0);
+        picked
+    }
+
+    fn page_challenge_card(&self) -> Option<Card> {
+        match &self.page {
+            PageKind::Challenge {
+                challenge: ChallengeRef::BuiltIn(index),
+                ..
+            } => Some(Card::Challenge(*index)),
+            PageKind::Challenge {
+                challenge: ChallengeRef::Own(id),
+                ..
+            } => self.own.find(id).map(Card::Own),
+            _ => None,
+        }
+    }
+
     fn cards(&self, section: Section) -> Vec<Card> {
         match section {
             Section::Yours => std::iter::once(Card::NewSimulation)
                 .chain((0..self.saved.len()).map(Card::Saved))
+                .collect(),
+            Section::Challenges => (0..self.challenges.len()).map(Card::Challenge).collect(),
+            Section::OwnChallenges => std::iter::once(Card::NewChallenge)
+                .chain((0..self.own.cards.len()).map(Card::Own))
                 .collect(),
             Section::Examples(category) => (0..self.examples_by_category[category].len())
                 .map(|index| Card::Example { category, index })
@@ -537,7 +976,77 @@ impl LandingScreen {
                     rows,
                 )
             }
+            Card::Challenge(index) => {
+                let card = &self.challenges[index];
+                let challenge = &LADDER[index];
+                let description = match (&card.best, card.open) {
+                    (_, false) => LOCKED.to_owned(),
+                    (Some(best), true) => format!("Best {best}"),
+                    (None, true) => challenge.goal().to_owned(),
+                };
+                (challenge.name().to_owned(), description, rows)
+            }
+            Card::OwnFolder => (
+                OWN_CHALLENGES.to_owned(),
+                match self.own.cards.len() {
+                    0 => "Make your own.".to_owned(),
+                    1 => "1 challenge".to_owned(),
+                    count => format!("{count} challenges"),
+                },
+                rows,
+            ),
+            Card::NewChallenge => (
+                NEW_CHALLENGE.to_owned(),
+                "Pick a goal and the parts to start from.".to_owned(),
+                rows,
+            ),
+            Card::NewSolution => (
+                NEW_SOLUTION.to_owned(),
+                "Start again from the given parts.".to_owned(),
+                rows,
+            ),
+            Card::Own(index) => {
+                let card = &self.own.cards[index];
+                let description = match (&card.preview, &card.challenge) {
+                    (Err(Unopenable::Damaged(error)), _) => error.clone(),
+                    (_, Some(challenge)) => match self.progress.best_score(challenge) {
+                        Some(best) => format!("Best {}", challenge.score().format(best)),
+                        None => challenge.goal().to_owned(),
+                    },
+                    (_, None) => String::new(),
+                };
+                (card.name.clone(), description, rows)
+            }
+            Card::Solution(index) => {
+                let card = &self.solutions.cards[index];
+                let best = card.challenge.as_ref().and_then(|challenge| {
+                    let kept = self.progress.solution(challenge, &card.id)?;
+                    Some(format!("Scores {}", challenge.score().format(kept.score)))
+                });
+                let description = match (&card.preview, best) {
+                    (Err(Unopenable::Damaged(error)), _) => error.clone(),
+                    (_, Some(best)) => best,
+                    _ => edited(
+                        card.modified.with_timezone(&Local).naive_local(),
+                        Local::now().date_naive(),
+                    ),
+                };
+                (card.name.clone(), description, 1)
+            }
             Card::More { hidden, .. } => ("See all".to_owned(), format!("{hidden} more"), rows),
+            Card::ChallengeFolder => {
+                let stars: u32 = self
+                    .challenges
+                    .iter()
+                    .map(|card| u32::from(card.stars))
+                    .sum();
+                let most = 3 * self.challenges.len();
+                (
+                    CHALLENGES.to_owned(),
+                    format!("{stars} of {most} stars"),
+                    rows,
+                )
+            }
             Card::Folder { category } => (
                 EXAMPLE_CATEGORIES[category].name.to_owned(),
                 simulations(self.examples_by_category[category].len()),
@@ -600,15 +1109,29 @@ impl LandingScreen {
                     let on_screen = ui.is_rect_visible(rect);
                     let made_with = match card {
                         Card::Saved(index) => self.saved[index].made_with(),
+                        Card::Own(index) => self.own.cards[index].made_with(),
+                        Card::Solution(index) => self.solutions.cards[index].made_with(),
                         _ => None,
                     };
                     let previewed = match card {
                         Card::More { section, .. } => self.cards(section)[CARDS_PER_SECTION - 1],
                         Card::Folder { category } => Card::Example { category, index: 0 },
+                        Card::ChallengeFolder => Card::Challenge(0),
+                        Card::OwnFolder if !self.own.cards.is_empty() => Card::Own(0),
+                        Card::OwnFolder => Card::NewChallenge,
+                        Card::NewSolution => self.page_challenge_card().unwrap_or(card),
                         card => card,
                     };
-                    let mut preview =
-                        preview_mut(&mut self.saved, &mut self.examples_by_category, previewed);
+                    let mut preview = preview_mut(
+                        Previews {
+                            saved: &mut self.saved,
+                            own: &mut self.own.cards,
+                            solutions: &mut self.solutions.cards,
+                            examples_by_category: &mut self.examples_by_category,
+                            challenges: &mut self.challenges,
+                        },
+                        previewed,
+                    );
                     if let Some(preview) = &mut preview {
                         preview.on_screen = on_screen;
                     }
@@ -616,14 +1139,16 @@ impl LandingScreen {
                         continue;
                     }
                     let highlighted = response.hovered() || response.has_focus();
+                    let inviting = matches!(card, Card::NewSolution);
                     let painter = ui.painter();
                     painter.rect(
                         rect,
                         CARD_RADIUS,
-                        if highlighted {
-                            colors.surface_hovered
-                        } else {
-                            colors.surface
+                        match (inviting, highlighted) {
+                            (true, false) => colors.accent,
+                            (true, true) => colors.accent.gamma_multiply(0.85),
+                            (false, true) => colors.surface_hovered,
+                            (false, false) => colors.surface,
                         },
                         if highlighted {
                             Stroke::new(1.5_f32, colors.accent)
@@ -636,12 +1161,25 @@ impl LandingScreen {
                         rect.min + vec2(CARD_PADDING, CARD_PADDING),
                         thumbnail_size,
                     );
-                    if !matches!(card, Card::More { .. } | Card::Folder { .. }) {
+                    if !matches!(
+                        card,
+                        Card::More { .. }
+                            | Card::Folder { .. }
+                            | Card::ChallengeFolder
+                            | Card::OwnFolder
+                    ) {
                         painter.rect_filled(thumbnail, THUMBNAIL_RADIUS, colors.background);
                     }
                     let thumbnail_painter = ui.painter_at(thumbnail);
                     match (card, preview) {
-                        (Card::NewSimulation, _) => {
+                        (Card::NewSolution, preview) => paint_start(
+                            &thumbnail_painter,
+                            thumbnail,
+                            preview,
+                            theme,
+                            &mut self.still_drawing_deadline,
+                        ),
+                        (Card::NewSimulation | Card::NewChallenge, _) => {
                             paint_plus(&thumbnail_painter, thumbnail, colors.subtext)
                         }
                         (Card::More { .. }, preview) => paint_stack(
@@ -651,7 +1189,10 @@ impl LandingScreen {
                             theme,
                             &mut self.still_drawing_deadline,
                         ),
-                        (Card::Folder { .. }, preview) => paint_folder(
+                        (
+                            Card::Folder { .. } | Card::ChallengeFolder | Card::OwnFolder,
+                            preview,
+                        ) => paint_folder(
                             &thumbnail_painter,
                             thumbnail,
                             preview,
@@ -672,24 +1213,66 @@ impl LandingScreen {
                         ),
                         (_, None) => {}
                     }
+                    match card {
+                        Card::Challenge(index) => {
+                            let card = &self.challenges[index];
+                            paint_challenge_marks(&thumbnail_painter, thumbnail, card, theme);
+                        }
+                        Card::Own(index) => {
+                            let stars = self.own.cards[index]
+                                .challenge
+                                .as_ref()
+                                .map_or(0, |challenge| self.progress.stars(challenge));
+                            paint_stars_on(&thumbnail_painter, thumbnail, stars, theme);
+                        }
+                        Card::Solution(index) => {
+                            let card = &self.solutions.cards[index];
+                            let stars = card.challenge.as_ref().map_or(0, |challenge| {
+                                self.progress
+                                    .solution(challenge, &card.id)
+                                    .map_or(0, |best| best.stars)
+                            });
+                            paint_stars_on(&thumbnail_painter, thumbnail, stars, theme);
+                        }
+                        _ => {}
+                    }
                     let name_position = pos2(
                         rect.left() + CARD_PADDING,
                         thumbnail.bottom() + CARD_PADDING,
                     );
                     let description_position = name_position + vec2(0.0, name.size().y + TITLE_GAP);
                     let label = name.text().to_owned();
-                    painter.galley(name_position, name, colors.text);
-                    painter.galley(description_position, description, colors.subtext);
+                    match inviting {
+                        true => {
+                            let on_accent = crate::gui::chrome(theme).on_accent;
+                            painter.galley_with_override_text_color(name_position, name, on_accent);
+                            painter.galley_with_override_text_color(
+                                description_position,
+                                description,
+                                on_accent.gamma_multiply(0.85),
+                            );
+                        }
+                        false => {
+                            painter.galley(name_position, name, colors.text);
+                            painter.galley(description_position, description, colors.subtext);
+                        }
+                    }
                     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
-                    if let Card::Saved(index) = card {
+                    let shelved = match card {
+                        Card::Saved(index) => Some((Shelf::Simulations, index)),
+                        Card::Own(index) => Some((Shelf::Challenges, index)),
+                        Card::Solution(index) => Some((Shelf::Solutions, index)),
+                        _ => None,
+                    };
+                    if let Some((shelf, index)) = shelved {
                         response.context_menu(|ui| {
                             let rename = menu_item(ui, colors.text, "Rename…");
                             show_keyboard_on_tap(&rename, Dialogs::name_field(), Lines::One);
                             if rename.clicked() {
-                                action = Some(CardAction::Rename(index));
+                                action = Some(CardAction::Rename(shelf, index));
                             }
                             if menu_item(ui, colors.danger, "Delete…").clicked() {
-                                action = Some(CardAction::Delete(index));
+                                action = Some(CardAction::Delete(shelf, index));
                             }
                         });
                     }
@@ -701,13 +1284,16 @@ impl LandingScreen {
             ui.add_space(CARD_GAP);
         }
         match action {
-            Some(CardAction::Rename(index)) => {
-                let card = &self.saved[index];
-                self.dialogs.rename(&card.id, &card.name, &card.description);
+            Some(CardAction::Rename(shelf, index)) => {
+                let card = &self.shelved(shelf)[index];
+                let (id, name, description) =
+                    (card.id.clone(), card.name.clone(), card.description.clone());
+                self.dialogs.rename(shelf, &id, &name, &description);
             }
-            Some(CardAction::Delete(index)) => {
-                let card = &self.saved[index];
-                self.dialogs.delete(&card.id, &card.name);
+            Some(CardAction::Delete(shelf, index)) => {
+                let card = &self.shelved(shelf)[index];
+                let (id, name) = (card.id.clone(), card.name.clone());
+                self.dialogs.delete(shelf, &id, &name);
             }
             None => {}
         }
@@ -715,18 +1301,59 @@ impl LandingScreen {
     }
 }
 
-fn preview_mut<'a>(
+fn paint_challenge_marks(painter: &Painter, thumbnail: Rect, card: &ChallengeCard, theme: Theme) {
+    let chrome = crate::gui::chrome(theme);
+    if !card.open {
+        painter.rect_filled(
+            thumbnail,
+            THUMBNAIL_RADIUS,
+            Colors::of(theme).background.gamma_multiply(0.75),
+        );
+        crate::gui::paint_lock(painter, thumbnail.center(), 18.0, Colors::of(theme).subtext);
+        return;
+    }
+    let radius = 9.0;
+    let first = pos2(
+        thumbnail.left() + 8.0 + radius,
+        thumbnail.bottom() - 8.0 - radius,
+    );
+    crate::gui::paint_stars(painter, first, radius, card.stars, chrome);
+}
+
+struct Previews<'a> {
     saved: &'a mut [SavedCard],
+    own: &'a mut [SavedCard],
+    solutions: &'a mut [SavedCard],
     examples_by_category: &'a mut [Vec<ExampleCard>],
-    card: Card,
-) -> Option<&'a mut Preview> {
+    challenges: &'a mut [ChallengeCard],
+}
+
+fn preview_mut<'a>(previews: Previews<'a>, card: Card) -> Option<&'a mut Preview> {
     match card {
-        Card::NewSimulation | Card::More { .. } | Card::Folder { .. } => None,
-        Card::Saved(index) => saved[index].preview.as_mut().ok(),
+        Card::NewSimulation
+        | Card::NewChallenge
+        | Card::NewSolution
+        | Card::More { .. }
+        | Card::Folder { .. }
+        | Card::ChallengeFolder
+        | Card::OwnFolder => None,
+        Card::Challenge(index) => Some(&mut previews.challenges[index].preview),
+        Card::Saved(index) => previews.saved[index].preview.as_mut().ok(),
+        Card::Own(index) => previews.own[index].preview.as_mut().ok(),
+        Card::Solution(index) => previews.solutions[index].preview.as_mut().ok(),
         Card::Example { category, index } => {
-            Some(&mut examples_by_category[category][index].preview)
+            Some(&mut previews.examples_by_category[category][index].preview)
         }
     }
+}
+
+fn paint_stars_on(painter: &Painter, thumbnail: Rect, stars: u8, theme: Theme) {
+    let radius = 9.0;
+    let first = pos2(
+        thumbnail.left() + 8.0 + radius,
+        thumbnail.bottom() - 8.0 - radius,
+    );
+    crate::gui::paint_stars(painter, first, radius, stars, crate::gui::chrome(theme));
 }
 
 fn menu_item(ui: &mut Ui, color: Color32, label: &str) -> egui::Response {
@@ -862,6 +1489,34 @@ fn paint_too_new(painter: &Painter, area: Rect, app: &str, color: Color32) {
     );
 }
 
+fn paragraph(ui: &mut Ui, text: &str, size: f32, color: Color32, width: f32) {
+    let mut job = LayoutJob::simple(text.to_owned(), FontId::proportional(size), color, width);
+    job.wrap.max_rows = 8;
+    let galley = ui.painter().layout_job(job);
+    let (line, _) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
+    ui.painter().galley(line.min, galley, color);
+}
+
+fn paint_start(
+    painter: &Painter,
+    area: Rect,
+    preview: Option<&mut Preview>,
+    theme: Theme,
+    still_drawing_deadline: &mut Option<DateTime<Utc>>,
+) {
+    if let Some(preview) = preview {
+        preview.paint(painter, area, theme, still_drawing_deadline);
+    }
+    let chrome = crate::gui::chrome(theme);
+    let radius = (area.height() * 0.2).clamp(14.0, 30.0);
+    painter.circle_filled(area.center(), radius, Colors::of(theme).accent);
+    let arm = radius * 0.45;
+    let stroke = Stroke::new(2.5_f32, chrome.on_accent);
+    let center = area.center();
+    painter.line_segment([center - vec2(arm, 0.0), center + vec2(arm, 0.0)], stroke);
+    painter.line_segment([center - vec2(0.0, arm), center + vec2(0.0, arm)], stroke);
+}
+
 fn paint_plus(painter: &Painter, area: Rect, color: Color32) {
     let center = area.center();
     let arm = area.height() * 0.15;
@@ -961,17 +1616,23 @@ mod tests {
                 )
             })
             .collect();
-        let expected: Vec<(usize, usize)> = EXAMPLE_CATEGORIES
-            .iter()
-            .map(|category| match category.examples.len() {
-                count if count > CARDS_PER_SECTION => (CARDS_PER_SECTION - 1, 1),
-                count => (count, 0),
-            })
+        let shown = |count: usize| match count {
+            count if count > CARDS_PER_SECTION => (CARDS_PER_SECTION - 1, 1),
+            count => (count, 0),
+        };
+        let expected: Vec<(usize, usize)> = [LADDER.len(), 1]
+            .into_iter()
+            .chain(
+                EXAMPLE_CATEGORIES
+                    .iter()
+                    .map(|category| category.examples.len()),
+            )
+            .map(shown)
             .collect();
         assert_eq!(sections.len(), 1 + expected.len());
         assert_eq!(sections[1..], expected);
         let folders = page.matches(r#"<div class="card folder">"#).count();
-        assert_eq!(folders, EXAMPLE_CATEGORIES.len());
+        assert_eq!(folders, 2 + EXAMPLE_CATEGORIES.len());
     }
 
     const WINDOW_WITH_ROOM_FOR_EVERY_SECTION: Vec2 = vec2(1280.0, 2400.0);
@@ -1022,7 +1683,16 @@ mod tests {
             ..Default::default()
         };
         let mut choice = None;
-        let output = context.run_ui(input, |ui| choice = landing.show(ui.ctx(), theme, library));
+        let progress = Progress::default();
+        let (mut solutions, mut challenges) = (Library::default(), Library::default());
+        let output = context.run_ui(input, |ui| {
+            let libraries = Libraries {
+                simulations: &mut *library,
+                solutions: &mut solutions,
+                challenges: &mut challenges,
+            };
+            choice = landing.show(ui.ctx(), theme, libraries, &progress)
+        });
         (output, choice)
     }
 
@@ -1331,7 +2001,7 @@ mod tests {
             window_with_room_for_two_rows,
         );
         landing.update(Seconds(1.0 / 60.0), 4);
-        let first = &landing.examples_by_category[0][0].preview;
+        let first = &landing.challenges[0].preview;
         let last = &landing
             .examples_by_category
             .last()
@@ -1363,7 +2033,7 @@ mod tests {
     fn still_previews_are_drawn_again_when_the_theme_changes() {
         let context = egui::Context::default();
         let mut landing = LandingScreen::new(false);
-        landing.examples_by_category[0][0].preview.mode = PreviewMode::Still;
+        landing.challenges[0].preview.mode = PreviewMode::Still;
         for theme in [Theme::Dark, Theme::Light] {
             run_at(
                 &context,
@@ -1374,7 +2044,7 @@ mod tests {
                 0.0,
                 theme,
             );
-            let preview = &landing.examples_by_category[0][0].preview;
+            let preview = &landing.challenges[0].preview;
             assert_eq!(preview.still_drawing.as_ref().unwrap().theme, theme);
         }
     }
@@ -1389,7 +2059,7 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    Shape::Circle(circle) => Some(circle.fill.a()),
+                    Shape::Circle(circle) if circle.stroke.is_empty() => Some(circle.fill.a()),
                     _ => None,
                 })
                 .collect()
@@ -1412,7 +2082,7 @@ mod tests {
 
         let output = next_frame(&mut landing);
         assert!(neuron_opacities(&output).is_empty());
-        while !landing.examples_by_category[0][0].preview.warmed_up() {
+        while !landing.challenges[0].preview.warmed_up() {
             let output = next_frame(&mut landing);
             assert!(neuron_opacities(&output).is_empty());
         }

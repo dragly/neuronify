@@ -164,6 +164,7 @@ pub struct Palette {
     pub myelin: Vec3,
     pub selection: Vec3,
     pub voltmeter_spike: Vec3,
+    pub voltmeter_threshold: Vec3,
     pub halo: f32,
     pub transmitter: f32,
 }
@@ -185,6 +186,7 @@ impl Theme {
                 myelin: srgb(222, 214, 190),
                 selection: srgb(80, 240, 110),
                 voltmeter_spike: srgb(205, 214, 244),
+                voltmeter_threshold: srgb(243, 139, 168),
                 halo: 0.6,
                 transmitter: 0.6,
             },
@@ -202,6 +204,7 @@ impl Theme {
                 myelin: srgb(244, 233, 205),
                 selection: srgb(15, 85, 45),
                 voltmeter_spike: srgb(76, 79, 105),
+                voltmeter_threshold: srgb(210, 15, 57),
                 halo: 1.0,
                 transmitter: 0.8,
             },

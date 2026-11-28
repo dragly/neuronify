@@ -79,6 +79,7 @@ struct Dwell {
 pub struct Editor {
     pub tool: Tool,
     pub compartments: bool,
+    pub palette: Option<Vec<Tool>>,
     pub stimulation: Stimulation,
     pub selection: Option<Entity>,
     pub touch_reach: f32,
@@ -487,9 +488,16 @@ impl Editor {
         *self = Editor {
             tool: self.tool,
             compartments: self.compartments,
+            palette: self.palette.take(),
             connected_earlier: self.connected_earlier + self.connected.len(),
             ..Default::default()
         };
+    }
+
+    pub fn permits(&self, tool: Tool) -> bool {
+        self.palette
+            .as_ref()
+            .is_none_or(|palette| palette.contains(&tool))
     }
 
     pub fn can_undo(&self) -> bool {
@@ -737,7 +745,7 @@ impl Editor {
                     .map(|(entity, _)| entity)
             });
         match tapped {
-            Some(entity) => self.select_entity(entity),
+            Some(entity) => self.select_entity(world, entity),
             None => self.selection = None,
         }
     }
@@ -763,7 +771,11 @@ impl Editor {
             && connection_at(world, position).is_none()
     }
 
-    fn select_entity(&mut self, entity: Entity) {
+    fn select_entity(&mut self, world: &World, entity: Entity) {
+        if world.satisfies::<&Locked>(entity) {
+            self.selection = None;
+            return;
+        }
         self.selection = Some(entity);
         if self.tool.edits() {
             self.tool = Tool::Edit;
@@ -785,6 +797,9 @@ impl Editor {
         let Some((entity, entity_position)) = self.hold_candidate(world, position) else {
             return false;
         };
+        if world.satisfies::<&Locked>(entity) {
+            return false;
+        }
         self.move_origin = None;
         self.connection_tool = None;
         self.drawn.clear();
@@ -822,6 +837,9 @@ impl Editor {
     }
 
     fn grab(&mut self, world: &World, entity: Entity, entity_position: Vec3, position: Vec3) {
+        if world.satisfies::<&Locked>(entity) {
+            return;
+        }
         let offset = (entity_position - position).with_y(0.0);
         self.dragging = Some(Drag::new(world, entity, offset));
     }
@@ -939,7 +957,7 @@ impl Editor {
             spawn_dendrites(world, entity);
         }
         if element == Element::Note {
-            self.select_entity(entity);
+            self.select_entity(world, entity);
         }
         self.previous_creation = Some(entity);
     }
@@ -1034,7 +1052,9 @@ impl Editor {
         };
         connection.end = position;
         let from = connection.from;
-        let neurons = positions_with::<LeakyNeuron>(world);
+        let neurons = positions_with::<LeakyNeuron>(world)
+            .into_iter()
+            .filter(|&(neuron, _)| wireable(world, neuron));
         let near = nearest_within(neurons, position, CONNECTION_REACH).map(|(neuron, _)| neuron);
         if near.is_none() {
             measure_with_meter_at(world, from, position);
@@ -1358,7 +1378,9 @@ impl Editor {
         let picked = match targets.at(position) {
             None if connection.is_none() => self.hold_target(&targets, position),
             picked => picked,
-        };
+        }
+        .filter(|&(entity, _)| !world.satisfies::<&Locked>(entity));
+        let connection = connection.filter(|&connection| !world.satisfies::<&Locked>(connection));
         match picked {
             Some((entity, entity_position)) => {
                 match self.selection {
@@ -1458,6 +1480,13 @@ fn sources(world: &World) -> Vec<(Entity, Vec3)> {
         positions_with::<GeneratorDynamics>(world),
     ]
     .concat()
+    .into_iter()
+    .filter(|&(entity, _)| wireable(world, entity))
+    .collect()
+}
+
+fn wireable(world: &World, entity: Entity) -> bool {
+    !world.satisfies::<&Locked>(entity) || world.satisfies::<&ChallengePart>(entity)
 }
 
 fn axon_sources(world: &World) -> Vec<(Entity, Vec3)> {

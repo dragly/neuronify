@@ -1,4 +1,7 @@
+mod arena_panel;
 mod attach_ring;
+mod author_panel;
+mod challenge_panel;
 mod empty_scene;
 mod hitboxes;
 mod hold_ring;
@@ -7,6 +10,7 @@ pub(crate) mod inspector;
 mod loupe;
 mod playback;
 mod rail;
+mod replay_row;
 mod sheet;
 mod stimulate_pulse;
 pub(crate) mod style;
@@ -30,7 +34,13 @@ use crate::editor::Editor;
 use crate::links;
 use crate::rendering::Theme;
 use crate::tools::Tool;
+pub use arena_panel::has_arena;
+use arena_panel::ArenaPanel;
 pub use attach_ring::{dwell_progress, AttachBurst, AttachRing, WAITING};
+pub use author_panel::AuthorChoice;
+use author_panel::AuthorPanel;
+use challenge_panel::ChallengePanel;
+pub use challenge_panel::{paint_stars, star_goals, ChallengeChoice, ChallengeView};
 use empty_scene::EmptyScene;
 pub use hitboxes::{paint_hitboxes, reach_slider};
 pub use hold_ring::{paint_hold_ring, HoldRing, Look};
@@ -42,6 +52,7 @@ pub use loupe::{
 };
 use playback::BAR_HEIGHT;
 use rail::{Rail, POPOVER_GAP, RAIL_WIDTH, TOOL_BAR_HEIGHT, TOOL_BAR_MARGIN};
+pub use replay_row::{ReplayChoice, ReplayView};
 use style::{Chrome, MARGIN, PANEL_RADIUS};
 use widgets::{heading, icon_row, segmented, separator, switch};
 
@@ -69,6 +80,8 @@ pub enum MenuChoice {
     Share,
     Examples,
     About,
+    Challenge(ChallengeChoice),
+    Author(AuthorChoice),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,18 +101,118 @@ pub struct Controls<'a> {
     pub fps: Hertz,
     pub saving: Saving,
     pub stimulate_pulse: Option<Seconds>,
+    pub challenge: Option<ChallengeView<'a>>,
+    pub authoring: bool,
+    pub replayed: Option<&'a World>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Panels {
+    pub rail: bool,
+    pub arena: bool,
+    pub small_arena: bool,
+    pub challenge: bool,
+    pub authoring: bool,
+}
+
+impl Panels {
+    pub fn of(world: &World, rail: bool, challenge: bool, authoring: bool) -> Panels {
+        Panels {
+            rail,
+            arena: has_arena(world),
+            small_arena: world
+                .query::<&crate::arena::Route>()
+                .iter()
+                .next()
+                .is_some(),
+            challenge: challenge || authoring,
+            authoring,
+        }
+    }
+
+    pub fn challenge_rect(self, screen: Rect) -> Option<Rect> {
+        match (self.challenge, self.authoring) {
+            (_, true) => Some(challenge_panel::author_rect(screen, self.rail)),
+            (true, false) => Some(challenge_panel::rect(screen, self.rail)),
+            (false, false) => None,
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct Gui {
     rail: Rail,
     inspector: Inspector,
+    arena_panel: ArenaPanel,
+    challenge_panel: ChallengePanel,
+    author_panel: AuthorPanel,
     menu_open: bool,
     playback_open: bool,
     empty_scene: EmptyScene,
 }
 
 impl Gui {
+    fn panels(&self, controls: &Controls, rail: bool) -> Panels {
+        Panels::of(
+            controls.world,
+            rail && self.rail.is_shown(),
+            controls.challenge.is_some(),
+            controls.authoring,
+        )
+    }
+
+    fn show_scene(
+        &mut self,
+        context: &Context,
+        theme: Theme,
+        controls: &mut Controls,
+        panels: Panels,
+    ) {
+        let replay = controls
+            .challenge
+            .as_ref()
+            .and_then(|view| view.replay.as_ref());
+        match (controls.replayed, replay) {
+            (Some(replayed), Some(replay)) => {
+                let outcomes = arena_panel::Outcomes {
+                    marks: replay.marks,
+                    time: replay.time,
+                    settled: replay_row::SETTLED,
+                };
+                self.arena_panel
+                    .show_replay(context, theme, replayed, panels, &outcomes)
+            }
+            _ => self
+                .arena_panel
+                .show(context, theme, controls.world, panels),
+        }
+    }
+
+    fn show_challenge(
+        &mut self,
+        context: &Context,
+        theme: Theme,
+        controls: &Controls,
+        panels: Panels,
+    ) -> Option<MenuChoice> {
+        if controls.authoring {
+            return self
+                .author_panel
+                .show(
+                    context,
+                    theme,
+                    controls.world,
+                    controls.editor.selection,
+                    panels.rail,
+                )
+                .map(MenuChoice::Author);
+        }
+        let view = controls.challenge.as_ref()?;
+        self.challenge_panel
+            .show(context, theme, view, panels.rail)
+            .map(MenuChoice::Challenge)
+    }
+
     pub fn forget_world(&mut self) {
         self.empty_scene.forget();
     }
@@ -149,7 +262,7 @@ impl Gui {
             .empty_scene
             .invitation(controls.world, controls.editor.tool)
         {
-            let canvas = canvas_area(context.content_rect(), self.rail.is_shown());
+            let canvas = canvas_area(context.content_rect(), self.panels(&controls, true));
             empty_scene::message(context, theme, canvas, invitation);
             if let Some(add) = rail.add.filter(|_| !self.rail.is_open() && !self.menu_open) {
                 empty_scene::callout(context, theme, add, false);
@@ -176,11 +289,14 @@ impl Gui {
             controls.time,
             Placement::Panel,
         );
-        let shift = if self.rail.is_shown() {
-            (MARGIN + RAIL_WIDTH) / 2.0
-        } else {
-            0.0
-        };
+        let panels = self.panels(&controls, true);
+        self.show_scene(context, theme, &mut controls, panels);
+        let screen = context.content_rect();
+        let canvas = canvas_area(screen, panels);
+        if let Some(picked) = self.show_challenge(context, theme, &controls, panels) {
+            choice = Some(picked);
+        }
+        let shift = canvas.center().x - screen.center().x;
         playback::bar(
             context,
             theme,
@@ -270,11 +386,16 @@ impl Gui {
             .empty_scene
             .invitation(controls.world, controls.editor.tool);
         if let Some(invitation) = invitation.filter(|_| !self.rail.is_open()) {
-            let canvas = canvas_area(context.content_rect(), false);
+            let canvas = canvas_area(context.content_rect(), self.panels(&controls, false));
             empty_scene::message(context, theme, canvas, invitation);
             if let Some(add) = add.filter(|_| !self.playback_open && !self.menu_open) {
                 empty_scene::callout(context, theme, add, true);
             }
+        }
+        let panels = self.panels(&controls, false);
+        self.show_scene(context, theme, &mut controls, panels);
+        if let Some(picked) = self.show_challenge(context, theme, &controls, panels) {
+            choice = Some(picked);
         }
         if self.playback_open {
             playback::bar(
@@ -327,20 +448,62 @@ impl Gui {
     }
 }
 
+pub fn chrome(theme: Theme) -> &'static Chrome {
+    Chrome::of(theme)
+}
+
+pub fn paint_lock(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let body = Rect::from_center_size(center + vec2(0.0, size * 0.18), vec2(size, size * 0.72));
+    painter.rect_filled(body, size * 0.12, color);
+    let shackle: Vec<Pos2> = (0..=16)
+        .map(|step| {
+            let angle = std::f32::consts::PI * step as f32 / 16.0;
+            center
+                + vec2(
+                    -angle.cos() * size * 0.3,
+                    -size * 0.18 - angle.sin() * size * 0.38,
+                )
+        })
+        .collect();
+    painter.add(egui::Shape::line(
+        [
+            vec![center + vec2(-size * 0.3, size * 0.0)],
+            shackle,
+            vec![center + vec2(size * 0.3, size * 0.0)],
+        ]
+        .concat(),
+        egui::Stroke::new(size * 0.13, color),
+    ));
+}
+
 pub fn is_compact(screen: Rect) -> bool {
     screen.width() < COMPACT_WIDTH || screen.height() < COMPACT_HEIGHT
 }
 
-pub fn canvas_area(screen: Rect, rail_shown: bool) -> Rect {
+pub fn canvas_area(screen: Rect, panels: Panels) -> Rect {
     let mut area = screen;
-    if is_compact(screen) {
+    let compact = is_compact(screen);
+    if compact {
         area.min.y += MARGIN + FAB_SIZE;
         area.max.y -= TOOL_BAR_MARGIN + TOOL_BAR_HEIGHT;
     } else {
-        if rail_shown {
+        if panels.rail {
             area.min.x += MARGIN + RAIL_WIDTH;
         }
         area.max.y -= MARGIN + BAR_HEIGHT;
+    }
+    if let Some(challenge) = panels.challenge_rect(screen) {
+        match compact {
+            true => area.min.y = area.min.y.max(challenge.bottom()),
+            false => area.min.x = area.min.x.max(challenge.right()),
+        }
+    }
+    if panels.arena {
+        let arena = arena_panel::layout(screen, panels);
+        match arena.beside {
+            true => area.min.x = area.min.x.max(arena.panel.right()),
+            false => area.min.y = area.min.y.max(arena.panel.bottom()),
+        }
     }
     area
 }
@@ -603,6 +766,15 @@ fn menu(
                     }
                     if icon_row(ui, chrome, Icon::Grid, "Examples").clicked() {
                         picked = Some(MenuChoice::Examples);
+                    }
+                    let solved = controls
+                        .challenge
+                        .as_ref()
+                        .is_some_and(|view| !view.challenge.is_custom());
+                    if solved
+                        && icon_row(ui, chrome, Icon::Eye, challenge_panel::SHOW_SOLUTION).clicked()
+                    {
+                        picked = Some(MenuChoice::Challenge(ChallengeChoice::Solution));
                     }
                     if icon_row(ui, chrome, Icon::Info, "About Neuronify").clicked() {
                         picked = Some(MenuChoice::About);

@@ -1,6 +1,8 @@
 pub mod app;
+pub mod arena;
 pub mod audio;
 pub mod camera;
+pub mod challenges;
 pub mod components;
 pub mod constants;
 pub mod dendrites;

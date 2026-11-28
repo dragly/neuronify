@@ -109,6 +109,7 @@ pub struct Engine {
     probes: Vec<(Entity, Entity, usize)>,
     touched: Vec<Site>,
     spikes: Vec<Spike>,
+    quiet: Vec<Entity>,
 }
 
 impl Default for Engine {
@@ -345,6 +346,13 @@ impl Fingerprint {
             hash.float(synapse.delay);
             hash.add(synapse.alpha_function as u64);
         });
+        hash.components(world, |hash, plasticity: &Plasticity| {
+            hash.float(plasticity.potentiation);
+            hash.float(plasticity.depression);
+            hash.float(plasticity.potentiation_window);
+            hash.float(plasticity.depression_window);
+            hash.float(plasticity.ceiling);
+        });
         hash.components(world, |_, _: &ImmediateFireSynapse| {});
         hash.components(world, |hash, synapse: &ConductanceSynapse| {
             hash.float(synapse.conductance);
@@ -387,6 +395,14 @@ impl Engine {
             probes: Vec::new(),
             touched: Vec::new(),
             spikes: Vec::new(),
+            quiet: Vec::new(),
+        }
+    }
+
+    pub fn quiet(&mut self, generators: Vec<Entity>) {
+        if generators != self.quiet {
+            self.quiet = generators;
+            self.fingerprint = 0;
         }
     }
 
@@ -512,6 +528,9 @@ impl Engine {
     }
 
     pub fn set_rate(&mut self, generator: Entity, rate: Hertz) {
+        if self.quiet.contains(&generator) {
+            return;
+        }
         if let Some(&(_, index)) = self.generators.iter().find(|(e, _)| *e == generator) {
             self.network.generators[index].rhythm = Rhythm::Poisson {
                 rate: rate.to_kilohertz(),
@@ -535,8 +554,17 @@ impl Engine {
         }));
     }
 
-    pub fn run_cut(&mut self, steps: u32, cuts: &[u32], mut at_cut: impl FnMut(&mut Engine, u32)) {
+    pub fn run_cut(&mut self, steps: u32, cuts: &[u32], at_cut: impl FnMut(&mut Engine, u32)) {
         self.spikes.clear();
+        self.run_cut_more(steps, cuts, at_cut);
+    }
+
+    pub fn run_cut_more(
+        &mut self,
+        steps: u32,
+        cuts: &[u32],
+        mut at_cut: impl FnMut(&mut Engine, u32),
+    ) {
         let mut done = 0;
         for &cut in cuts.iter().take_while(|&&cut| cut < steps) {
             self.run_more(cut - done);
@@ -858,6 +886,10 @@ impl Engine {
             })
             .collect();
         for (entity, rhythm, since) in generators {
+            let rhythm = match self.quiet.contains(&entity) {
+                true => Rhythm::Manual,
+                false => rhythm,
+            };
             let source = self.source(entity);
             let generator = self.network.add_generator(source, rhythm, since);
             self.generators.push((entity, generator));
@@ -925,6 +957,10 @@ impl Engine {
                 let Some(source) = self.source_of(connection.from) else {
                     continue;
                 };
+                let learning = world
+                    .get::<&Plasticity>(entity)
+                    .ok()
+                    .map(|plasticity| plasticity.learning());
                 let index = self.network.add_current(Current {
                     site: target.site(),
                     maximum: sign * synapse.maximum_current,
@@ -932,10 +968,14 @@ impl Engine {
                     alpha: synapse.alpha_function,
                     exponential: synapse.exponential,
                     linear: synapse.linear,
-                    learning: None,
+                    learning,
                 });
                 self.network
                     .connect(source, Target::Current(index), synapse.delay);
+                if let (Some(_), Some(post)) = (learning, self.source_of(connection.to)) {
+                    self.network
+                        .connect(post, Target::Learn(index), Milliseconds::ZERO);
+                }
                 for &time in &synapse.triggers {
                     self.network.schedule(time, Target::Current(index));
                 }
@@ -1101,12 +1141,17 @@ impl Engine {
             }
         }
         for &(entity, index) in &self.currents {
+            let state = &self.network.currents[index];
             if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
-                let state = &self.network.currents[index];
                 synapse.exponential = state.exponential;
                 synapse.linear = state.linear;
                 synapse.triggers.clear();
                 synapse.triggers.extend(pending_for(Target::Current(index)));
+            }
+            if let (Some(learning), Ok(mut plasticity)) =
+                (&state.learning, world.get::<&mut Plasticity>(entity))
+            {
+                plasticity.learned(learning);
             }
         }
     }
@@ -1137,11 +1182,16 @@ impl Engine {
             let _ = world.insert_one(entity, state);
         }
         for &(entity, index) in &self.currents {
+            let state = &self.network.currents[index];
             if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
-                let state = &self.network.currents[index];
                 synapse.exponential = state.exponential;
                 synapse.linear = state.linear;
                 synapse.triggers = self.network.pending(Target::Current(index));
+            }
+            if let (Some(learning), Ok(mut plasticity)) =
+                (&state.learning, world.get::<&mut Plasticity>(entity))
+            {
+                plasticity.learned(learning);
             }
         }
         self.store_adaptations(world);
@@ -1983,6 +2033,23 @@ mod tests {
             "{travel} down the axon"
         );
         assert!(fired > arrived + ENDING_DELAY, "{arrived} {fired}");
+    }
+
+    #[test]
+    fn a_quiet_generator_holds_its_spikes_until_it_is_let_go() {
+        let mut world = World::new();
+        let generator = Element::Stimulus(Stimulus::PoissonGenerator).spawn(&mut world, Vec3::ZERO);
+        world.get::<&mut PoissonGenerator>(generator).unwrap().rate = Hertz(500.0);
+        let mut engine = Engine::default();
+        let mut time = Milliseconds::ZERO;
+        let mut fired = |engine: &mut Engine, world: &mut World| {
+            step_simulation(world, engine, &mut time, 2000, None);
+            engine.fired(generator)
+        };
+        engine.quiet(vec![generator]);
+        assert!(!fired(&mut engine, &mut world));
+        engine.quiet(Vec::new());
+        assert!(fired(&mut engine, &mut world));
     }
 
     fn busy_circuit() -> (World, Vec<Entity>) {

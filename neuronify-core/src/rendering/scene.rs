@@ -98,6 +98,7 @@ pub fn collect_scene_along(
         .extend(collect_current_flow(world, paths, time));
     scene.extend(collect_signals(world, paths, palette, time));
     crate::stimuli::drawing::shapes(world, palette, time, &mut scene);
+    crate::arena::drawing::shapes(world, palette, &mut scene);
     crate::measurement::drawing::shapes(world, palette, &mut scene);
     scene.extend(collect_connection_rings(world, palette, time));
     scene

@@ -1,8 +1,9 @@
 use egui::{vec2, Align, Align2, Color32, Context, FontId, Id, Layout, Modal, RichText, Ui};
 
+use super::Libraries;
 use super::{needs_newer_neuronify, Colors, CARD_RADIUS};
 use crate::gui::text_field::{covered_by_keyboard, text_field, Lines};
-use crate::library::Library;
+use crate::library::Shelf;
 
 const DIALOG_WIDTH: f32 = 300.0;
 const DIALOG_PADDING: i8 = 20;
@@ -10,6 +11,7 @@ const BUTTON_HEIGHT: f32 = 36.0;
 const DESCRIPTION_ROWS: usize = 3;
 
 struct Renaming {
+    shelf: Shelf,
     id: String,
     name: String,
     description: String,
@@ -17,6 +19,7 @@ struct Renaming {
 }
 
 struct Deleting {
+    shelf: Shelf,
     id: String,
     name: String,
 }
@@ -33,8 +36,9 @@ impl Dialogs {
         self.renaming.is_some() || self.deleting.is_some() || self.too_new.is_some()
     }
 
-    pub fn rename(&mut self, id: &str, name: &str, description: &str) {
+    pub fn rename(&mut self, shelf: Shelf, id: &str, name: &str, description: &str) {
         self.renaming = Some(Renaming {
+            shelf,
             id: id.to_owned(),
             name: name.to_owned(),
             description: description.to_owned(),
@@ -50,20 +54,27 @@ impl Dialogs {
         self.too_new = Some(app.to_owned());
     }
 
-    pub fn delete(&mut self, id: &str, name: &str) {
+    pub fn delete(&mut self, shelf: Shelf, id: &str, name: &str) {
         self.deleting = Some(Deleting {
+            shelf,
             id: id.to_owned(),
             name: name.to_owned(),
         });
     }
 
-    pub fn show(&mut self, context: &Context, colors: &Colors, library: &mut Library) {
-        self.show_rename(context, colors, library);
-        self.show_delete(context, colors, library);
+    pub fn show(
+        &mut self,
+        context: &Context,
+        colors: &Colors,
+        libraries: &mut Libraries,
+    ) -> Option<(Shelf, String)> {
+        self.show_rename(context, colors, libraries);
+        let deleted = self.show_delete(context, colors, libraries);
         self.show_too_new(context, colors);
+        deleted
     }
 
-    fn show_rename(&mut self, context: &Context, colors: &Colors, library: &mut Library) {
+    fn show_rename(&mut self, context: &Context, colors: &Colors, libraries: &mut Libraries) {
         let Some(renaming) = &mut self.renaming else {
             return;
         };
@@ -106,7 +117,11 @@ impl Dialogs {
             });
         });
         if confirmed {
-            library.edit_details(&renaming.id, &renaming.name, &renaming.description);
+            libraries.of(renaming.shelf).edit_details(
+                &renaming.id,
+                &renaming.name,
+                &renaming.description,
+            );
         }
         if confirmed || cancelled || modal.should_close() {
             self.renaming = None;
@@ -135,10 +150,13 @@ impl Dialogs {
         }
     }
 
-    fn show_delete(&mut self, context: &Context, colors: &Colors, library: &mut Library) {
-        let Some(deleting) = &self.deleting else {
-            return;
-        };
+    fn show_delete(
+        &mut self,
+        context: &Context,
+        colors: &Colors,
+        libraries: &mut Libraries,
+    ) -> Option<(Shelf, String)> {
+        let deleting = self.deleting.as_ref()?;
         let mut confirmed = false;
         let mut cancelled = false;
         let modal = dialog(context, "delete", colors, |ui| {
@@ -154,12 +172,14 @@ impl Dialogs {
                 cancelled = button(ui, "Cancel", colors.text, colors.background);
             });
         });
-        if confirmed {
-            library.delete(&deleting.id);
-        }
+        let deleted = confirmed.then(|| {
+            libraries.of(deleting.shelf).delete(&deleting.id);
+            (deleting.shelf, deleting.id.clone())
+        });
         if confirmed || cancelled || modal.should_close() {
             self.deleting = None;
         }
+        deleted
     }
 }
 

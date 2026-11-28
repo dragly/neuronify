@@ -76,6 +76,7 @@ mod v18;
 mod v19;
 mod v2;
 mod v20;
+mod v21;
 mod v3;
 mod v4;
 mod v5;
@@ -85,7 +86,7 @@ mod v8;
 mod v9;
 
 /// The world version that `save` writes.
-pub const WORLD_VERSION: u32 = 20;
+pub const WORLD_VERSION: u32 = 21;
 
 pub const CONTAINER_VERSION: u32 = 19;
 
@@ -121,6 +122,7 @@ const UPGRADES: [Upgrade; WORLD_VERSION as usize - 1] = [
     v18::upgrade_from_v17,
     v19::upgrade_from_v18,
     v20::upgrade_from_v19,
+    v21::upgrade_from_v20,
 ];
 
 pub struct SavedWorld {
@@ -354,6 +356,11 @@ fn read_world(version: u32, body: &[u8]) -> Result<SavedWorld, String> {
         20 => {
             let (time, body) = split_f64(body, "simulation time")?;
             let (speed, body) = split_f64(body, "simulation speed")?;
+            (v20::deserialize(body)?, time, speed)
+        }
+        21 => {
+            let (time, body) = split_f64(body, "simulation time")?;
+            let (speed, body) = split_f64(body, "simulation speed")?;
             (current::deserialize(body)?, time, speed)
         }
         0 => return Err("The simulation in the save file has version 0".to_owned()),
@@ -436,13 +443,17 @@ fn load_legacy(bytes: &[u8]) -> Result<SavedWorld, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arena::{
+        spawn_light_sensor, spawn_wheel, spawn_wheel_wire, Arena, Food, Leg, Light, LightSensor,
+        Meals, Post, Reed, Route, Side, Stride, Treadmill, Tuck, Vehicle, Walker, Wheel, Whisker,
+    };
     use crate::components::*;
     use crate::elements::{spawn_cable, spawn_compartment, spawn_internode, Element};
     use crate::measurement::firing_rate::RatePlot;
     use crate::measurement::frame::measured;
     use crate::measurement::loudspeaker::{Loudspeaker, Sound};
     use crate::measurement::spike_detector::SpikeDetector;
-    use crate::measurement::voltmeter::{VoltageSeries, Voltmeter, VoltmeterRange};
+    use crate::measurement::voltmeter::{ThresholdLine, VoltageSeries, Voltmeter, VoltmeterRange};
     use crate::note::Annotation;
     use crate::note::Link;
     use crate::note::NoteSize;
@@ -461,6 +472,28 @@ mod tests {
     const FIXTURE_TIME: Milliseconds = Milliseconds(2500.0);
     const FIXTURE_SPEED: f64 = 0.5;
     const FIXTURE_PRESSES: [Milliseconds; 2] = [Milliseconds(120.0), Milliseconds(2600.0)];
+    const FIXTURE_FOOD_POSITION: glam::Vec2 = glam::Vec2::new(1.5, -2.0);
+    const FIXTURE_VEHICLE_POSITION: glam::Vec2 = glam::Vec2::new(-3.0, 4.5);
+    const FIXTURE_VEHICLE_HEADING: f32 = 0.75;
+    const FIXTURE_REED_TIP: glam::Vec2 = glam::Vec2::new(-0.3, 0.45);
+    const FIXTURE_STRIDE: f32 = 0.4;
+    const FIXTURE_BELT: (f32, f32, f32) = (-4.0, 2.0, 12.0);
+    const FIXTURE_LEG: Leg = Leg {
+        straight: 4.0,
+        turn: 1.0,
+    };
+    const FIXTURE_PLASTICITY: Plasticity = Plasticity {
+        potentiation: 0.04,
+        depression: 0.05,
+        potentiation_window: Milliseconds(15.0),
+        depression_window: Milliseconds(25.0),
+        ceiling: 1.5,
+        weight: 0.6,
+        arrivals: 0.3,
+        arrived_at: Milliseconds(2490.0),
+        firings: 0.2,
+        fired_at: Milliseconds(2480.0),
+    };
     const FIXTURE_SOMA: CompartmentSoma = CompartmentSoma {
         threshold: Millivolts(-25.0),
     };
@@ -1195,7 +1228,10 @@ mod tests {
     #[test]
     fn loads_version_20() {
         let saved = load(include_bytes!("serialization/fixtures/v20.neuronify")).unwrap();
-        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        assert_eq!(
+            composition(&saved.world),
+            composition(&fixture_world_of_version_20())
+        );
         let scripts: Vec<Script> = saved.world.query::<&Script>().iter().cloned().collect();
         assert_eq!(
             scripts,
@@ -1478,7 +1514,7 @@ mod tests {
         let body = world_of(&parts).unwrap().bytes;
         let (_, body) = split_f64(body, "simulation time").unwrap();
         let (_, body) = split_f64(body, "simulation speed").unwrap();
-        v20::deserialize(body).unwrap()
+        v21::deserialize(body).unwrap()
     }
 
     #[test]
@@ -1592,7 +1628,181 @@ mod tests {
         }
     }
 
+    fn fixture_rules() -> crate::challenges::Rules {
+        crate::challenges::Rules {
+            goal: "Keep a steady beat.".to_owned(),
+            stars: [1.5, 0.4],
+            elements: vec![
+                Element::ExcitatoryNeuron,
+                Element::Stimulus(Stimulus::CurrentSource),
+            ],
+            ..crate::challenges::Rules::new(
+                "Fixture",
+                crate::challenges::Task::Rhythm { rate: Hertz(30.0) },
+            )
+        }
+    }
+
     fn fixture_world() -> World {
+        let mut world = fixture_world_of_version_20();
+        ChallengeKey { id: 4, version: 1 }.set_in(&mut world);
+        world.spawn((ChallengeRules(fixture_rules()),));
+        world.spawn((Arena::default(),));
+        world.spawn((
+            Light {
+                position: FIXTURE_FOOD_POSITION,
+            },
+            Food { grows_back: true },
+        ));
+        let vehicle = world.spawn((
+            Vehicle {
+                position: FIXTURE_VEHICLE_POSITION,
+                heading: FIXTURE_VEHICLE_HEADING,
+                ..Default::default()
+            },
+            Meals {
+                eaten: 3,
+                random: 17,
+            },
+        ));
+        let sensor = spawn_light_sensor(&mut world, vehicle, Side::Left, glam::Vec3::X * 30.0);
+        world.insert(sensor, (Locked, ChallengePart(1))).unwrap();
+        let wheel = spawn_wheel(&mut world, vehicle, Side::Right, glam::Vec3::Z * 30.0);
+        let neuron = world
+            .query::<(Entity, &LeakyNeuron)>()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        spawn_wheel_wire(&mut world, neuron, wheel);
+        world
+            .insert(
+                vehicle,
+                (Route {
+                    start: FIXTURE_VEHICLE_POSITION,
+                    heading: FIXTURE_VEHICLE_HEADING,
+                    legs: vec![FIXTURE_LEG],
+                    speed: 35.0,
+                    ..Route::default()
+                },),
+            )
+            .unwrap();
+        world.spawn((
+            Post {
+                position: FIXTURE_FOOD_POSITION,
+                ..Post::default()
+            },
+            Reed {
+                tip: FIXTURE_REED_TIP,
+                flat: None,
+            },
+        ));
+        world
+            .insert(
+                neuron,
+                (Whisker::new(vehicle, Side::Left), Tuck { vehicle }),
+            )
+            .unwrap();
+        let synapse = world
+            .query::<(Entity, &CurrentSynapse)>()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        world.insert_one(synapse, FIXTURE_PLASTICITY).unwrap();
+        let gauge = world
+            .query::<(Entity, &Voltmeter)>()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        world.insert_one(gauge, ThresholdLine).unwrap();
+        let (back, front, speed) = FIXTURE_BELT;
+        world.spawn((Treadmill {
+            back,
+            front,
+            speed,
+            ..Treadmill::default()
+        },));
+        world
+            .insert(
+                vehicle,
+                (Walker {
+                    stride: FIXTURE_STRIDE,
+                    ..Walker::default()
+                },),
+            )
+            .unwrap();
+        world.insert_one(neuron, Stride { vehicle }).unwrap();
+        world
+    }
+
+    #[test]
+    fn loads_version_21() {
+        let saved = load(include_bytes!("serialization/fixtures/v21.neuronify")).unwrap();
+        let world = &saved.world;
+        assert_eq!(composition(world), composition(&fixture_world()));
+        assert_eq!(ChallengeKey::of(world), ChallengeKey { id: 4, version: 1 });
+        let rules = world
+            .query::<&ChallengeRules>()
+            .iter()
+            .next()
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(rules, fixture_rules());
+        let plasticity = *world.query::<&Plasticity>().iter().next().unwrap();
+        assert_eq!(plasticity, FIXTURE_PLASTICITY);
+        let (vehicle, body) = world
+            .query::<(Entity, &Vehicle)>()
+            .iter()
+            .map(|(entity, body)| (entity, body.clone()))
+            .next()
+            .unwrap();
+        assert_eq!(body.position, FIXTURE_VEHICLE_POSITION);
+        assert_eq!(body.heading, FIXTURE_VEHICLE_HEADING);
+        let sensor = world.query::<&LightSensor>().iter().next().unwrap().clone();
+        assert_eq!((sensor.vehicle, sensor.side), (vehicle, Side::Left));
+        let wheel = world.query::<&Wheel>().iter().next().unwrap().clone();
+        assert_eq!((wheel.vehicle, wheel.side), (vehicle, Side::Right));
+        let food = world
+            .query::<&Light>()
+            .with::<&Food>()
+            .iter()
+            .next()
+            .unwrap()
+            .clone();
+        assert_eq!(food.position, FIXTURE_FOOD_POSITION);
+        let part = world
+            .query::<&ChallengePart>()
+            .with::<&Locked>()
+            .iter()
+            .next()
+            .copied();
+        assert_eq!(part, Some(ChallengePart(1)));
+        let route = world.query::<&Route>().iter().next().unwrap().clone();
+        assert_eq!(route.legs, vec![FIXTURE_LEG]);
+        let whisker = world.query::<&Whisker>().iter().next().unwrap().clone();
+        assert_eq!((whisker.vehicle, whisker.side), (vehicle, Side::Left));
+        assert_eq!(count::<Post>(world), 1);
+        assert_eq!(count::<Tuck>(world), 1);
+        let reed = world.query::<&Reed>().iter().next().unwrap().clone();
+        assert_eq!(reed.tip, FIXTURE_REED_TIP);
+        assert_eq!(count::<ThresholdLine>(world), 1);
+        let treadmill = world.query::<&Treadmill>().iter().next().unwrap().clone();
+        assert_eq!(
+            (treadmill.back, treadmill.front, treadmill.speed),
+            FIXTURE_BELT
+        );
+        let walker = world.query::<&Walker>().iter().next().unwrap().clone();
+        assert_eq!(walker.stride, FIXTURE_STRIDE);
+        let stride = world.query::<&Stride>().iter().next().unwrap().clone();
+        assert_eq!(stride.vehicle, vehicle);
+        assert_eq!(saved.time, FIXTURE_TIME);
+        assert_eq!(saved.speed, FIXTURE_SPEED);
+    }
+
+    fn fixture_world_of_version_20() -> World {
         let mut world = fixture_world_of_version_19();
         let sensor = world
             .query::<(Entity, &TouchSensor)>()

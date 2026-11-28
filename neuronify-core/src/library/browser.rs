@@ -12,25 +12,25 @@ use web_sys::{
     IdbTransactionMode, Storage,
 };
 
-use super::SavedSimulation;
+use super::{SavedSimulation, Shelf};
 
-const DATABASE: &str = "neuronify";
 const DATABASE_VERSION: u32 = 1;
 const SIMULATIONS: &str = "simulations";
 const COUNT_FOR_LOADING_SCREEN: &str = "neuronify-saved-simulations";
-const BACKUP: &str = "neuronify-unsaved-";
 
 type Loaded = Rc<RefCell<Option<Vec<SavedSimulation>>>>;
 
 pub struct Store {
+    shelf: Shelf,
     database: Rc<RefCell<Option<IdbDatabase>>>,
     loaded: Loaded,
     asked_to_persist: Cell<bool>,
 }
 
 impl Store {
-    pub fn open() -> Store {
+    pub fn open(shelf: Shelf) -> Store {
         let store = Store {
+            shelf,
             database: Rc::default(),
             loaded: Rc::default(),
             asked_to_persist: Cell::new(false),
@@ -39,7 +39,7 @@ impl Store {
         let loaded = store.loaded.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let opened = async {
-                let opened = open_database().await?;
+                let opened = open_database(shelf).await?;
                 let simulations = read_all(&opened).await?;
                 Ok::<_, JsValue>((opened, simulations))
             };
@@ -62,12 +62,13 @@ impl Store {
         self.ask_to_persist();
         let record = record(simulation);
         let (id, modified) = (simulation.id.clone(), simulation.modified);
+        let shelf = self.shelf;
         self.change(
             move |simulations| {
                 let record = record?;
                 simulations.put(&record)
             },
-            move || forget_backup(&id, modified),
+            move || forget_backup(shelf, &id, modified),
         );
         Ok(())
     }
@@ -77,14 +78,14 @@ impl Store {
     }
 
     pub fn delete(&self, simulation: &SavedSimulation) {
-        forget_backup(&simulation.id, DateTime::<Utc>::MAX_UTC);
+        forget_backup(self.shelf, &simulation.id, DateTime::<Utc>::MAX_UTC);
         let id = JsValue::from_str(&simulation.id);
         self.change(move |simulations| simulations.delete(&id), || {});
     }
 
     pub fn back_up(&self, simulation: &SavedSimulation) {
         if let (Some(storage), Some(text)) = (local_storage(), backup(simulation)) {
-            if let Err(error) = storage.set_item(&backup_key(&simulation.id), &text) {
+            if let Err(error) = storage.set_item(&backup_key(self.shelf, &simulation.id), &text) {
                 log::error!("Could not back up {}: {error:?}", simulation.name);
             }
         }
@@ -96,7 +97,7 @@ impl Store {
         };
         (0..storage.length().unwrap_or(0))
             .filter_map(|index| storage.key(index).ok().flatten())
-            .filter(|key| key.starts_with(BACKUP))
+            .filter(|key| key.starts_with(self.shelf.backup_prefix()))
             .filter_map(|key| storage.get_item(&key).ok().flatten())
             .filter_map(|text| {
                 from_backup(&text)
@@ -116,8 +117,9 @@ impl Store {
             Some(opened) => report(std::future::ready(started_in(&opened, request)), written),
             None => {
                 let database = self.database.clone();
+                let shelf = self.shelf;
                 let started = async move {
-                    let opened = open_database().await?;
+                    let opened = open_database(shelf).await?;
                     *database.borrow_mut() = Some(opened.clone());
                     started_in(&opened, request)
                 };
@@ -154,15 +156,15 @@ fn local_storage() -> Option<Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
-fn backup_key(id: &str) -> String {
-    format!("{BACKUP}{id}")
+fn backup_key(shelf: Shelf, id: &str) -> String {
+    format!("{}{id}", shelf.backup_prefix())
 }
 
-fn forget_backup(id: &str, saved: DateTime<Utc>) {
+fn forget_backup(shelf: Shelf, id: &str, saved: DateTime<Utc>) {
     let Some(storage) = local_storage() else {
         return;
     };
-    let key = backup_key(id);
+    let key = backup_key(shelf, id);
     let Ok(Some(text)) = storage.get_item(&key) else {
         return;
     };
@@ -227,12 +229,12 @@ fn finished(request: &IdbRequest) -> JsFuture {
     JsFuture::from(promise)
 }
 
-async fn open_database() -> Result<IdbDatabase, JsValue> {
+async fn open_database(shelf: Shelf) -> Result<IdbDatabase, JsValue> {
     let request = web_sys::window()
         .ok_or("no global window")?
         .indexed_db()?
         .ok_or("this browser has no IndexedDB")?
-        .open_with_u32(DATABASE, DATABASE_VERSION)?;
+        .open_with_u32(shelf.database(), DATABASE_VERSION)?;
     let upgraded = request.clone();
     let create_store = Closure::once_into_js(move || {
         let Ok(database) = upgraded.result() else {

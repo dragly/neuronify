@@ -106,7 +106,10 @@ impl Harness {
                 speed,
                 fps: Hertz(60.0),
                 saving: *saving,
+                challenge: None,
+                authoring: false,
                 stimulate_pulse: None,
+                replayed: None,
             };
             if let Some(picked) = gui.show(ui.ctx(), controls) {
                 *choice = Some(picked);
@@ -1522,8 +1525,14 @@ fn the_playback_bar_keeps_the_speed_within_bounds() {
 #[test]
 fn the_canvas_area_leaves_out_the_rail_and_the_playback_bar() {
     let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
-    let shown = canvas_area(screen, true);
-    let hidden = canvas_area(screen, false);
+    let shown = canvas_area(
+        screen,
+        Panels {
+            rail: true,
+            ..Panels::default()
+        },
+    );
+    let hidden = canvas_area(screen, Panels::default());
     assert_eq!(shown.left(), MARGIN + RAIL_WIDTH);
     assert_eq!(hidden.left(), 0.0);
     assert_eq!(shown.bottom(), SCREEN.y - MARGIN - BAR_HEIGHT);
@@ -1845,7 +1854,13 @@ fn the_inspector_sheet_follows_its_handle() {
 fn the_canvas_area_on_phones_leaves_out_the_bars() {
     let screen = Rect::from_min_size(Pos2::ZERO, PHONE);
     for rail_shown in [true, false] {
-        let area = canvas_area(screen, rail_shown);
+        let area = canvas_area(
+            screen,
+            Panels {
+                rail: rail_shown,
+                ..Panels::default()
+            },
+        );
         assert_eq!(area.left(), 0.0);
         assert_eq!(area.top(), MARGIN + FAB_SIZE);
         assert_eq!(area.bottom(), PHONE.y - TOOL_BAR_MARGIN - TOOL_BAR_HEIGHT);

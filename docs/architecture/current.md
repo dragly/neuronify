@@ -86,6 +86,11 @@ Most of these defaults can be changed in the inspector:
 - Static connection: a current synapse of 6 nA after 5 ms,
   decaying with 2 ms or as an alpha function, negative from an inhibitory source.
   From a touch sensor, it fires its neurons at once (`ImmediateFireSynapse`).
+- Learning: a static connection with `Plasticity` scales its current by a weight
+  between 0 and its ceiling, changed by spike-timing-dependent plasticity.
+  Each arrival weakens it by 0.0315 times a trace of the neuron's own spikes,
+  and each spike of the neuron strengthens it by 0.03 times a trace of the arrivals,
+  both traces decaying with 20 ms (all-to-all pairs, additive, as in Song, Miller and Abbott 2000).
 - Current source: 2 nA, or a sine of 0.3 nA at 50 Hz.
 - Generators: regular ones fire at the exact moment within a step,
   and Poisson ones use a seeded generator whose state is saved.
@@ -113,6 +118,9 @@ and the aim is still to make the models more realistic:
   with ending scales picked rather than derived.
 - Static connections and touch sensors: inject a current or fire directly,
   as in Neuronify 1, rather than opening a conductance.
+- Learning: each pairing changes the weight by up to 3 % of its ceiling,
+  a few times faster than in slices, so a synapse learns within seconds of simulated time.
+  Only static connections onto a point neuron learn.
 - Touch pulses on a compartment: timed by an integrate-and-fire formula.
 - Drawing: cables look thicker than they are unless true proportions are on.
 
@@ -172,7 +180,7 @@ flowchart TB
 - Spikes: timed within the step, then queued until their delay has passed.
 
 A `Script` on an element lists times to press it (`simulation/script.rs`).
-`step_simulation` cuts its steps where a press is due
+`step_simulation` cuts its steps where a press is due (inside each arena tick when a creature runs)
 and presses the element like the Stimulate tool does (`Engine::fire`) before the next step.
 A press at time t falls on the first step that starts at or after t,
 counted from the absolute simulation time,
@@ -344,7 +352,7 @@ Older versions read into their own copies of the components,
 or another version's copy where the fields are the same,
 and their upgrades spell out the values they fill in instead of calling app code,
 so a change elsewhere cannot change how an old file loads.
-The upgrades end in the newest version's copies in `serialization/v20.rs`,
+The upgrades end in the newest version's copies in `serialization/v21.rs`,
 which `current::from_copies` turns into the app's components, with one arm for each.
 A test saves every component and reads it back through those copies,
 so it fails when an app component stops saving in the newest format:
@@ -370,6 +378,116 @@ so it fails when an app component stops saving in the newest format:
 | 18 | Adds `ConnectionMode`, the stroke chosen for the simulation. |
 | 19 | Splits each visual input into a picture (`VisualInput`) and a receptive field (`ReceptiveFieldCell`) wired to it, and adds `ConnectionDirection`, which connections a selected neuron's rings show. |
 | 20 | Adds `Script`, the times at which an element gets pressed. |
+| 21 | Adds `Plasticity`, the challenge parts (`Locked`, `ChallengePart`, `ChallengeKey`, `ChallengeRules`) and the arena (`Arena`, `Light`, `Food`, `Vehicle`, `Meals`, `LightSensor`, `Wheel`, `Route`, `Post`, `Whisker`, `Tuck`, `Reed`, `Treadmill`, `Walker`, `Stride`) and the voltmeter's `ThresholdLine`. |
+
+## How challenges are scored
+
+A challenge is a world of locked parts and a set of `Rules`:
+a name, a goal text, one of six goal kinds (`Task`) with its numbers,
+the duration of a run, the marks for two and three stars
+and the elements the player may add.
+Each goal kind judges a run in code from the spikes of the parts with given roles
+(`ChallengePart`), the learned weight or the creature's meals,
+and fixes the unit of the score.
+The seven built-in challenges (`challenges::LADDER`) build their parts in code,
+and a file only names them by `ChallengeKey`.
+A challenge made or changed in the app carries its `ChallengeRules` in the file,
+and its version is a hash of the rules, so changing them starts the best scores over.
+The editor won't select, move or erase a `Locked` part,
+and connects to and from one only when it has a `ChallengePart`,
+so hidden inputs can't be wired.
+Between runs the canvas keeps simulating the circuit with the challenge's inputs quiet
+(the engine holds back the spikes of the locked generators and eyes it is told to keep quiet).
+A run never reuses the state on screen:
+`challenges::prepare` copies the circuit through a save and load,
+clears every voltage, synapse and learned weight,
+and varies the run with a new seed each time:
+
+- the seed of the random spike inputs and the phase of regular ones,
+- each neuron's starting voltage, by up to 5 mV,
+- each neuron's leak resistance, by up to 2 %,
+- each static connection's delay, by up to 0.25 ms,
+- where the creature starts, which way it faces and where the food lies,
+- how far along its route a creature starts and where each post along it stands, by about 1.4 and 0.7 ms of driving.
+
+Pass it on and both coincidence challenges put their inputs on the whiskers of a creature
+that drives a fixed winding `Route` through a small arena, past `Post`s.
+Pass it on gives the creature one whisker, the sensor, and only gates at uneven spacing;
+the coincidence challenges give it two, A and B.
+The route is straight legs joined by turns of a fixed radius,
+and the posts stand only along the straight parts, since turning would sweep one whisker ahead of the other.
+The route moves the creature at a constant speed only during a run, so on the canvas it waits at the start.
+Each `Whisker` is a chain of eight springy joints, stiffer near the root,
+stepped every 0.1 ms in the creature's frame.
+A post that overlaps it pushes the joints aside in proportion to how much each gives,
+and a whisker bent too far slips off the post and springs back.
+A whisker fires its neuron when it touches a post after at least 3 ms free.
+A single post beside the route bends one whisker, and a gate, a post on each side, bends both together.
+Every single post of the coincidence course is a `Reed`, a stalk that leans from the post into the path.
+The course places each post where its whisker first meets it at the planned time,
+one obstacle every 40 ms in the coincidence course.
+A gate is narrower than the wheels, so the creature jams against its posts
+unless the `Tuck` muscle has fired within the last 40 ms, which tucks the wheels in.
+A jammed creature leaves its route and keeps driving into the posts and bouncing back.
+Wheels that are out roll a reed flat as they pass it,
+but a creature that has tucked them in stands too narrow for the reed's one-sided push and tips over away from it.
+Either mishap ends the run 100 ms later as failed, whatever the score,
+and once it has happened the whiskers stop firing.
+A mishap ends a run of any goal kind the same way.
+Every part keeps its default properties, so a single spike fires the muscle,
+and the player has to hold it back through an inhibitory neuron of their own.
+The two challenges differ only in what they give to drive it:
+Both at once gives a locked current source, and Only together a locked neuron that a current source keeps firing.
+The player can wire both.
+The start signal of a rhythm is a script that a run fires at an exact step.
+Keep the beat puts a `Walker` on a `Treadmill` (`arena/treadmill.rs`)
+whose belt carries it back at the speed of one stride 30 times a second.
+Each spike of the muscle, which has a `Stride`, moves the creature one stride forward over 10 ms,
+and a wall at the front end stops it.
+A beat that is too slow lets the belt carry the creature off the back end, a third mishap,
+and the belt is long enough that a beat that starts at once and never drops below the judge's 24 Hz stays on it.
+Fire together gives a locked voltmeter on the learner, set to show -75 to -50 mV,
+with a `ThresholdLine` that dashes across it at the learner's threshold.
+Its run also ends once the learned weight has not grown for 0.5 s.
+The `Session` scores the circuit in the background when the challenge opens and 0.6 s after the last edit,
+and an edit drops a scoring in progress.
+A scoring is a `Trial` of 15 runs (31 for the creature, whose runs vary more), one after another.
+It passes only if every run reaches the goal
+and scores the median, which barely moves from one scoring to the next.
+Passing gives a star and each mark reached one more.
+The panel never shows the runs or their result.
+Run replays one of them on the canvas:
+the median run, or the first failed one when a run fails.
+Pressing Run before the scoring ends starts it at once
+and shows its progress until the replay can begin.
+A `Replay` rebuilds that run from the seed it started with and steps it as the frames come,
+so the canvas shows the scored run itself, spike for spike.
+That holds because a run gives the same spikes however its steps are split into calls.
+The creatures keep to it too, because `arena::run` moves them on a fixed 1 ms tick of simulation time,
+whatever the call:
+it sets the eye rates and fires touched whiskers at the start of each tick,
+fires scripted presses at their own steps,
+collects the tuck and wheel spikes during it, and moves the creature at its end.
+Every task marks the events it judged right or wrong (`Task::events`),
+which the challenge panel shows as ticks on the run's progress line and uses to jump to the next miss.
+The stars and best scores are recorded when the replay ends or is skipped.
+For now every challenge is open from the start.
+`challenges::unlocked` keeps the rule for opening them later:
+a challenge opens once an earlier one has at least as many stars as it is levels ahead,
+so one star opens the next and three open the next three.
+After a passing result the panel shows Next beside Run,
+which opens the next built-in challenge with a new solution.
+`challenges/progress.json` in the data folder (local storage on the web)
+keeps the best score and stars of each challenge, which a worse score never lowers,
+and the latest score of each solution, so a solution's card shows what its circuit does now.
+Solutions and the player's own challenges are libraries of their own (`Shelf`),
+saved like simulations in folders under `challenges/` or in IndexedDB databases of their own,
+so they stay out of Your simulations.
+Editing a challenge unlocks its parts, and saving it locks every part again.
+A shared circuit is an ordinary save file with its `ChallengeKey`,
+and opening one runs the same challenge without touching the player's own progress.
+Opening a file of a challenge made in the app adds the challenge to Your challenges first.
+Runs advance a few milliseconds of wall time per frame, so the app stays responsive.
 
 ## How the camera works
 
@@ -443,7 +561,7 @@ flowchart TB
 | Shell | `app` (owns the `World`, `Engine`, time, speed, library and autosave), `web`, `frame_clock`, `audio`, `window` |
 | Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `app_icon`, `third_party`, `links` |
 | Editing | `editor` (with `targets`, `attach`, `drag` and `history`), `tools`, `tips`, `elements`, `dendrites` |
-| Simulation | `simulation` (`engine`, `model`, `mammal`, `stimulation`, `firing_rate`, `spatial`) |
+| Simulation | `simulation` (`engine`, `model`, `mammal`, `stimulation`, `firing_rate`, `spatial`), `arena`, `challenges` |
 | Rendering | `rendering` (`World` to `Scene`, drawn by `SceneRenderer`) |
 | Files | `serialization` (with `bounds`), `legacy`, `examples`, `library` |
 | Model | `components`, `constants`, `measurement` (the meters), `stimuli`, `note` |
@@ -474,6 +592,10 @@ A note is a single kind, so `note.rs` holds its name, components, bounds and `no
 without an enum, `note/gui.rs` its icon and text field,
 and `note/drawing.rs` the `NoteRenderer`, which keeps its own pipelines and glyph atlas.
 Labels use its font and the plane it lays text on.
+
+The creature's light sensors and wheels are not stimuli or meters:
+`arena.rs` holds them with the rest of the arena,
+and `arena/drawing.rs` draws them as pads with an eye or a spinning wheel.
 
 Editing and Rendering also read the clock in `input`,
 and a few modules reach past the arrows:

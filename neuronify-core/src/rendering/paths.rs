@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use glam::Vec3;
 use hecs::{Entity, EntityRef};
 
+use crate::arena::Wheel;
 use crate::components::*;
 use crate::constants::*;
 use crate::measurement::is_meter;
@@ -166,6 +167,8 @@ fn bent_line(start: Vec3, end: Vec3, bend: f32, trim: f32) -> Vec<Vec3> {
     points
 }
 
+const LEAST_LEARNED: f64 = 0.15;
+
 /// Paths for the connections drawn as tubes, keyed by connection entity.
 pub fn connection_paths(
     world: &hecs::World,
@@ -188,6 +191,7 @@ pub fn connection_paths(
         .query::<(Entity, (&Connection, Option<&Cable>))>()
         .iter()
         .filter(|(_, (connection, _))| !is_meter(world, connection.to))
+        .filter(|(_, (connection, _))| !world.satisfies::<&Wheel>(connection.to))
         .filter(|(_, (connection, cable))| connection.directional || cable.is_none())
         .filter_map(|(entity, (connection, _))| {
             if let Some(points) = wires.remove(&entity) {
@@ -204,6 +208,14 @@ pub fn connection_paths(
             };
             let target = world.get::<&Position>(connection.to).ok()?.position;
             let end = glided_end(world, entity, target);
+            let learned = world
+                .get::<&Plasticity>(entity)
+                .map(|plasticity| Connection {
+                    strength: connection.strength * plasticity.relative().max(LEAST_LEARNED),
+                    ..connection.clone()
+                })
+                .ok();
+            let connection = learned.as_ref().unwrap_or(connection);
             Some((
                 entity,
                 path_ending_at(world, connection, end, bend, radii, &coloring)?,

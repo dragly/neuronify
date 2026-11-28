@@ -1,12 +1,17 @@
 use std::f64::consts::TAU;
 use std::ops::RangeInclusive;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use hecs::World;
 
+use crate::arena::{
+    Arena, Light, LightSensor, Post, Reed, Route, Treadmill, Vehicle, Walker, Wheel,
+    ARENA_HALF_WIDTH, FULL_LIGHT_RATE,
+};
 use crate::components::*;
 use crate::constants::RESTING_POTENTIAL;
 use crate::simulation::script::Script;
+use crate::stimuli::SPIKE_RATES;
 
 pub const POSITIONS: RangeInclusive<f32> = -1e6..=1e6;
 pub const MOTIONS: RangeInclusive<f32> = -1e6..=1e6;
@@ -47,6 +52,17 @@ pub const SQUID_TEMPERATURES: RangeInclusive<Celsius> = Celsius(0.0)..=Celsius(3
 pub const MAMMAL_TEMPERATURES: RangeInclusive<Celsius> = Celsius(20.0)..=Celsius(42.0);
 pub const ANGLES: RangeInclusive<f64> = 0.0..=TAU;
 pub const PRESS_TIMES: RangeInclusive<Milliseconds> = Milliseconds(0.0)..=Milliseconds(1e9);
+pub const ARENA_HALF_WIDTHS: RangeInclusive<f32> = 1.0..=100.0;
+pub const ROUTE_SPEEDS: RangeInclusive<f32> = 0.0..=200.0;
+pub const MOST_LEGS: usize = 64;
+pub const REED_TIPS: RangeInclusive<f32> = -2.0..=2.0;
+pub const STRIDES: RangeInclusive<f32> = 0.0..=2.0;
+pub const LEARNING_STEPS: RangeInclusive<f64> = 0.0..=1.0;
+pub const LEARNING_WINDOWS: RangeInclusive<Milliseconds> = Milliseconds(0.1)..=Milliseconds(1000.0);
+pub const WEIGHT_CEILINGS: RangeInclusive<f64> = 0.0..=10.0;
+pub const TRACES: RangeInclusive<f64> = 0.0..=1e6;
+pub const CHALLENGE_RATES: RangeInclusive<Hertz> = Hertz(1.0)..=Hertz(200.0);
+pub const MOST_ELEMENTS: usize = 16;
 
 pub fn bound(world: &mut World) {
     let preparation = Preparation::of(world);
@@ -165,6 +181,123 @@ pub fn bound(world: &mut World) {
     crate::note::bound(world);
     crate::stimuli::bound(world);
     crate::measurement::bound(world);
+    for plasticity in world.query_mut::<&mut Plasticity>() {
+        bound_plasticity(plasticity);
+    }
+    bound_arena(world);
+    for rules in world.query_mut::<&mut ChallengeRules>() {
+        bound_rules(&mut rules.0);
+    }
+}
+
+fn bound_rules(rules: &mut crate::challenges::Rules) {
+    use crate::challenges::{
+        Task, LONGEST_DURATION, LONGEST_GOAL, LONGEST_NAME, MOST_FOOD, SHORTEST_DURATION,
+    };
+    rules.name = rules.name.chars().take(LONGEST_NAME).collect();
+    rules.goal = rules.goal.chars().take(LONGEST_GOAL).collect();
+    within(
+        &mut rules.duration,
+        SHORTEST_DURATION..=LONGEST_DURATION,
+        rules.task.default_duration(),
+    );
+    match &mut rules.task {
+        Task::Rhythm { rate } => within(rate, CHALLENGE_RATES, Hertz(30.0)),
+        Task::Forage { food } => *food = (*food).clamp(1, MOST_FOOD),
+        _ => {}
+    }
+    let defaults = rules.task.default_stars();
+    for (mark, default) in rules.stars.iter_mut().zip(defaults) {
+        if !mark.is_finite() {
+            *mark = default;
+        }
+    }
+    rules.elements.truncate(MOST_ELEMENTS);
+}
+
+fn bound_plasticity(plasticity: &mut Plasticity) {
+    let default = Plasticity::default();
+    within(
+        &mut plasticity.potentiation,
+        LEARNING_STEPS,
+        default.potentiation,
+    );
+    within(
+        &mut plasticity.depression,
+        LEARNING_STEPS,
+        default.depression,
+    );
+    within(
+        &mut plasticity.potentiation_window,
+        LEARNING_WINDOWS,
+        default.potentiation_window,
+    );
+    within(
+        &mut plasticity.depression_window,
+        LEARNING_WINDOWS,
+        default.depression_window,
+    );
+    within(&mut plasticity.ceiling, WEIGHT_CEILINGS, default.ceiling);
+    within(&mut plasticity.weight, 0.0..=plasticity.ceiling, 0.0);
+    within(&mut plasticity.arrivals, TRACES, 0.0);
+    within(&mut plasticity.firings, TRACES, 0.0);
+    for time in [&mut plasticity.arrived_at, &mut plasticity.fired_at] {
+        if !time.is_finite() {
+            *time = Milliseconds::ZERO;
+        }
+    }
+}
+
+fn bound_arena(world: &mut World) {
+    let mut half_width = ARENA_HALF_WIDTH;
+    for arena in world.query_mut::<&mut Arena>() {
+        arena.half_width = bounded_f32(arena.half_width, ARENA_HALF_WIDTHS, ARENA_HALF_WIDTH);
+        half_width = arena.half_width;
+    }
+    let inside = -half_width..=half_width;
+    for light in world.query_mut::<&mut Light>() {
+        light.position = bounded_point(light.position, inside.clone());
+    }
+    for vehicle in world.query_mut::<&mut Vehicle>() {
+        vehicle.position = bounded_point(vehicle.position, inside.clone());
+        vehicle.heading = match vehicle.heading.is_finite() {
+            true => Vec2::from_angle(vehicle.heading).to_angle(),
+            false => 0.0,
+        };
+    }
+    for sensor in world.query_mut::<&mut LightSensor>() {
+        within(&mut sensor.full_light_rate, SPIKE_RATES, FULL_LIGHT_RATE);
+    }
+    for wheel in world.query_mut::<&mut Wheel>() {
+        within(&mut wheel.rate, SPIKE_RATES, Hertz::ZERO);
+    }
+    for route in world.query_mut::<&mut Route>() {
+        route.start = bounded_point(route.start, inside.clone());
+        route.heading = match route.heading.is_finite() {
+            true => Vec2::from_angle(route.heading).to_angle(),
+            false => 0.0,
+        };
+        route.speed = bounded_f32(route.speed, ROUTE_SPEEDS, 0.0);
+        route.legs.truncate(MOST_LEGS);
+        for leg in &mut route.legs {
+            leg.straight = bounded_f32(leg.straight, 0.0..=4.0 * half_width, 0.0);
+            leg.turn = bounded_f32(leg.turn, -TAU as f32..=TAU as f32, 0.0);
+        }
+    }
+    for post in world.query_mut::<&mut Post>() {
+        post.position = bounded_point(post.position, inside.clone());
+    }
+    for reed in world.query_mut::<&mut Reed>() {
+        reed.tip = bounded_point(reed.tip, REED_TIPS);
+    }
+    for treadmill in world.query_mut::<&mut Treadmill>() {
+        treadmill.back = bounded_f32(treadmill.back, -half_width..=0.0, 0.0);
+        treadmill.front = bounded_f32(treadmill.front, 0.0..=half_width, 0.0);
+        treadmill.speed = bounded_f32(treadmill.speed, ROUTE_SPEEDS, 0.0);
+    }
+    for walker in world.query_mut::<&mut Walker>() {
+        walker.stride = bounded_f32(walker.stride, STRIDES, 0.0);
+    }
 }
 
 fn bound_neuron(neuron: &mut LeakyNeuron) {
@@ -264,6 +397,14 @@ pub fn bounded_f32(value: f32, range: RangeInclusive<f32>, fallback: f32) -> f32
 fn bounded_vector(vector: Vec3, range: RangeInclusive<f32>) -> Vec3 {
     Vec3::from_array(
         vector
+            .to_array()
+            .map(|value| bounded_f32(value, range.clone(), 0.0)),
+    )
+}
+
+fn bounded_point(point: Vec2, range: RangeInclusive<f32>) -> Vec2 {
+    Vec2::from_array(
+        point
             .to_array()
             .map(|value| bounded_f32(value, range.clone(), 0.0)),
     )
@@ -476,6 +617,30 @@ mod tests {
             .unwrap()
             .time_constant;
         assert!(time_constant.0 == 0.0 && time_constant.0.is_sign_positive());
+    }
+
+    #[test]
+    fn a_crafted_challenge_cannot_run_for_hours_or_carry_a_book() {
+        use crate::challenges::{Rules, Task, LONGEST_DURATION, LONGEST_GOAL, MOST_FOOD};
+        let mut world = World::new();
+        world.spawn((ChallengeRules(Rules {
+            goal: "word ".repeat(10_000),
+            duration: Milliseconds(1e12),
+            stars: [f64::NAN, 3.0],
+            ..Rules::new("Forever", Task::Forage { food: 1_000_000 })
+        }),));
+        let loaded = load(&saved(&world)).unwrap().world;
+        let rules = loaded
+            .query::<&ChallengeRules>()
+            .iter()
+            .next()
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(rules.duration, LONGEST_DURATION);
+        assert_eq!(rules.goal.chars().count(), LONGEST_GOAL);
+        assert_eq!(rules.task, Task::Forage { food: MOST_FOOD });
+        assert!(rules.stars.iter().all(|mark| mark.is_finite()));
     }
 
     #[test]

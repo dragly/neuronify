@@ -29,7 +29,7 @@ use visual_input::VisualInput;
 pub const CURRENTS: RangeInclusive<Nanoamperes> = Nanoamperes(-10_000.0)..=Nanoamperes(10_000.0);
 pub const SPIKE_RATES: RangeInclusive<Hertz> = Hertz(0.0)..=Hertz(100_000.0);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Stimulus {
     CurrentSource,
     AlternatingCurrentSource,

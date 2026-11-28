@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use hecs::{Entity, World};
 
-use crate::components::{Compartment, Connection, LeakyNeuron, NodeState, Position, Seconds};
+use crate::components::{
+    ChallengeKey, Compartment, Connection, LeakyNeuron, NodeState, Position, Seconds,
+};
 use crate::stimuli::{CurrentClamp, GeneratorDynamics};
 use crate::tools::Tool;
 
@@ -83,6 +85,9 @@ impl FireHint {
 }
 
 fn quiet(world: &World) -> bool {
+    if world.query::<&ChallengeKey>().iter().next().is_some() {
+        return false;
+    }
     let inputs = world
         .query::<()>()
         .with::<hecs::Or<&CurrentClamp, &GeneratorDynamics>>()
@@ -302,5 +307,50 @@ mod tests {
             spawn_dendrites(&mut world, soma);
         }
         assert_eq!(pulse_after(&world, 20.0), None);
+    }
+
+    #[test]
+    fn challenges_get_no_hint_even_when_their_inputs_are_plain_neurons() {
+        let challenge = crate::challenges::LADDER
+            .iter()
+            .find(|challenge| challenge.name() == "Only together")
+            .unwrap();
+        let mut world = challenge.world().unwrap();
+        let sources: Vec<Entity> = world
+            .query::<(Entity, &CurrentClamp)>()
+            .iter()
+            .map(|(entity, _)| entity)
+            .collect();
+        let driving: Vec<Entity> = world
+            .query::<(Entity, &Connection)>()
+            .iter()
+            .filter(|(_, connection)| sources.contains(&connection.from))
+            .map(|(entity, _)| entity)
+            .collect();
+        for entity in sources.into_iter().chain(driving) {
+            world.despawn(entity).unwrap();
+        }
+        let neurons: Vec<Entity> = world
+            .query::<(Entity, &LeakyNeuron)>()
+            .iter()
+            .map(|(entity, _)| entity)
+            .collect();
+        spawn_synapse(&mut world, neurons[0], neurons[1]);
+        assert_eq!(pulse_after(&world, 20.0), None);
+        let mut hint = FireHint::default();
+        hint.update(&world, Seconds::ZERO);
+        assert!(!hint.tap(&world, neurons[0], Tool::View, Seconds(1.0)));
+
+        world.despawn(challenge_key(&world)).unwrap();
+        assert!(pulse_after(&world, 20.0).is_some());
+    }
+
+    fn challenge_key(world: &World) -> Entity {
+        world
+            .query::<(Entity, &ChallengeKey)>()
+            .iter()
+            .next()
+            .unwrap()
+            .0
     }
 }

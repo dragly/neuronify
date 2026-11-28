@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 
+use crate::arena::{LightSensor, Wheel};
 use crate::components::*;
 use crate::constants::{COMPARTMENT_SPHERE_SCALE, ERASE_RADIUS, NODE_RADIUS};
 use crate::measurement::frame::{Corner, Frame};
@@ -15,6 +16,7 @@ use crate::rendering::gauges::gauge_reach;
 use crate::rendering::gpu_types::{Sphere, TorusData};
 use crate::rendering::paths::{connection_paths, ConnectionPath};
 use crate::rendering::scene::Scene;
+use crate::rendering::shapes::PAD_RADIUS;
 use crate::stimuli::Stimulus;
 
 const GAP: f32 = 0.35 * NODE_RADIUS;
@@ -117,6 +119,8 @@ pub fn element_radius(
         stimulus.radius()
     } else if let Some(radius) = Meter::of(world, entity).and_then(Meter::radius) {
         radius
+    } else if world.satisfies::<hecs::Or<&Wheel, &LightSensor>>(entity) {
+        PAD_RADIUS
     } else if world.get::<&Compartment>(entity).is_ok() {
         compartment_radii
             .get(&entity)

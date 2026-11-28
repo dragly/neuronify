@@ -204,6 +204,82 @@ impl Default for CurrentSynapse {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Plasticity {
+    pub potentiation: f64,
+    pub depression: f64,
+    pub potentiation_window: Milliseconds,
+    pub depression_window: Milliseconds,
+    pub ceiling: f64,
+    pub weight: f64,
+    pub arrivals: f64,
+    pub arrived_at: Milliseconds,
+    pub firings: f64,
+    pub fired_at: Milliseconds,
+}
+
+impl Default for Plasticity {
+    fn default() -> Self {
+        Self {
+            potentiation: 0.03,
+            depression: 0.0315,
+            potentiation_window: Milliseconds(20.0),
+            depression_window: Milliseconds(20.0),
+            ceiling: 1.0,
+            weight: 0.25,
+            arrivals: 0.0,
+            arrived_at: Milliseconds::ZERO,
+            firings: 0.0,
+            fired_at: Milliseconds::ZERO,
+        }
+    }
+}
+
+impl Plasticity {
+    pub fn starting_at(weight: f64) -> Plasticity {
+        Plasticity {
+            weight,
+            ..Default::default()
+        }
+    }
+
+    pub fn learning(&self) -> neuronify_engine::Learning {
+        let rule = neuronify_engine::Stdp {
+            potentiation: self.potentiation,
+            depression: self.depression,
+            potentiation_window: self.potentiation_window,
+            depression_window: self.depression_window,
+            ceiling: self.ceiling,
+        };
+        neuronify_engine::Learning {
+            arrivals: neuronify_engine::Trace {
+                value: self.arrivals,
+                at: self.arrived_at,
+            },
+            firings: neuronify_engine::Trace {
+                value: self.firings,
+                at: self.fired_at,
+            },
+            ..neuronify_engine::Learning::new(rule, self.weight)
+        }
+    }
+
+    pub fn learned(&mut self, learning: &neuronify_engine::Learning) {
+        self.weight = learning.weight;
+        self.arrivals = learning.arrivals.value;
+        self.arrived_at = learning.arrivals.at;
+        self.firings = learning.firings.value;
+        self.fired_at = learning.firings.at;
+    }
+
+    pub fn relative(&self) -> f64 {
+        match self.ceiling > 0.0 {
+            true => self.weight / self.ceiling,
+            false => 0.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ImmediateFireSynapse;
 
@@ -285,6 +361,23 @@ pub struct StaticConnectionSource {}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Deletable {}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct Locked;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct ChallengePart(pub u32);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChallengeKey {
+    pub id: u32,
+    pub version: u32,
+}
+
+impl Setting for ChallengeKey {}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct ChallengeRules(pub crate::challenges::Rules);
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Dendrite;

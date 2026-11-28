@@ -157,6 +157,9 @@ impl Default for VoltageSeries {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Voltmeter {}
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct ThresholdLine;
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct VoltmeterRange {
     pub minimum: Millivolts,

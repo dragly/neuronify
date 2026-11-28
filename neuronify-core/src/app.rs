@@ -3,8 +3,13 @@ use std::collections::HashMap;
 
 use crate::audio::{schedule, Speakers};
 use crate::camera;
-use crate::components::{Milliseconds, NeuronType, Position};
-use crate::constants::{DEFAULT_SPEED, PHYSICS_STEPS_PER_SECOND, SIMULATION_STEPS_PER_SECOND};
+use crate::challenges::{self, Challenge, Dice, Progress, Rules, Session, Task, LADDER};
+use crate::components::{
+    ChallengePart, Locked, Milliseconds, NeuronType, Plasticity, Position, Seconds,
+};
+use crate::constants::{
+    DEFAULT_SPEED, PHYSICS_STEPS_PER_SECOND, SIMULATION_STEPS_PER_SECOND, SPEEDS,
+};
 use crate::editor::{Editor, Pan, Targets};
 use crate::feedback::{self, Feedback, Pointer};
 use crate::fire_hint::FireHint;
@@ -12,8 +17,8 @@ use crate::frame_clock::{FrameClock, StepClock};
 use crate::gui::{self, FileError, Gui, MenuChoice, Saving};
 use crate::inertia::Inertia;
 use crate::landing::about::{AboutChoice, AboutScreen};
-use crate::landing::{LandingChoice, LandingScreen};
-use crate::library::{Autosave, Library, UNTITLED};
+use crate::landing::{ChallengeRef, LandingChoice, LandingScreen, Libraries, Page};
+use crate::library::{Autosave, Library, Shelf, UNTITLED};
 use crate::measurement::loudspeaker::{take_heard, Loudspeaker};
 use crate::measurement::Meter;
 use crate::note::Link;
@@ -26,6 +31,8 @@ use visula::{CustomEvent, RenderData, ShadowRenderData};
 
 use crate::input::{self, Mouse, TouchGesture, Touches};
 use crate::simulation;
+use crate::stimuli::poisson_generator::PoissonGenerator;
+use crate::stimuli::regular_spike_generator::RegularSpikeGenerator;
 use crate::tools::{ConnectionHint, Tool};
 use hecs::Entity;
 
@@ -33,6 +40,11 @@ use hecs::Entity;
 const SAVED_NAME: &str = "circuit.neuronify";
 const HITBOX_TILE: f32 = 32.0;
 const FIRE_HINT_LIFT: f32 = 18.0;
+const TRIAL_BUDGET: Seconds = Seconds(0.012);
+const CREATURE_SPEED: f64 = 8.0;
+const ROUTE_SPEED: f64 = 4.0;
+const ASKED_AFTER_FRAMES: u32 = 5;
+const NEW_CHALLENGE: &str = "New challenge";
 
 pub struct Neuronify {
     tapped_background: bool,
@@ -68,6 +80,14 @@ pub struct Neuronify {
     hitboxes: bool,
     touch_reach: f64,
     feedback: Feedback,
+    solutions: Library,
+    own_challenges: Library,
+    shelf: Shelf,
+    challenge: Option<Session>,
+    authoring: bool,
+    landing_page: Page,
+    progress: Progress,
+    asked_challenge: Option<(usize, u32)>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -90,6 +110,31 @@ fn sharing() -> bool {
     false
 }
 
+#[cfg(target_arch = "wasm32")]
+fn challenge_asked_for() -> Option<usize> {
+    level_index(&crate::web::challenge_parameter()?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn challenge_asked_for() -> Option<usize> {
+    level_index(&std::env::var("NEURONIFY_CHALLENGE").ok()?)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn page_asked_for() -> Option<usize> {
+    level_index(&crate::web::search_parameter("page")?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn page_asked_for() -> Option<usize> {
+    level_index(&std::env::var("NEURONIFY_PAGE").ok()?)
+}
+
+fn level_index(level: &str) -> Option<usize> {
+    let level: usize = level.trim().parse().ok()?;
+    (1..=LADDER.len()).contains(&level).then(|| level - 1)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn file_stem(path: &std::path::Path) -> String {
     path.file_stem().map_or(UNTITLED.to_owned(), |stem| {
@@ -102,7 +147,6 @@ type Origin = std::path::PathBuf;
 #[cfg(target_arch = "wasm32")]
 type Origin = String;
 
-#[cfg(not(target_arch = "wasm32"))]
 fn suggested_file_name(name: &str) -> String {
     let stem: String = name
         .chars()
@@ -113,6 +157,13 @@ fn suggested_file_name(name: &str) -> String {
         })
         .collect();
     format!("{stem}.neuronify")
+}
+
+fn challenge_file(world: &hecs::World, speed: f64, meta: &Meta) -> Result<Vec<u8>, String> {
+    let bytes = crate::serialization::save(world, Milliseconds::ZERO, speed, meta)?;
+    let mut locked = crate::serialization::load(&bytes)?.world;
+    challenges::lock_all(&mut locked);
+    crate::serialization::save(&locked, Milliseconds::ZERO, speed, meta)
 }
 
 fn details(bytes: &[u8], file_name: &str) -> (String, String) {
@@ -244,12 +295,28 @@ impl Neuronify {
             origin: None,
             saving: saving(),
             speakers: Speakers::default(),
-            library: Library::open(),
+            library: Library::open(Shelf::Simulations),
+            solutions: Library::open(Shelf::Solutions),
+            own_challenges: Library::open(Shelf::Challenges),
+            shelf: Shelf::Simulations,
             autosave: Autosave::copy_of(UNTITLED, ""),
             hitboxes: debug_view().as_deref() == Some("hitboxes"),
             touch_reach: input::TOUCH_REACH,
             feedback: Feedback::default(),
+            challenge: None,
+            authoring: false,
+            landing_page: Page::default(),
+            progress: Progress::load(),
+            asked_challenge: None,
         };
+        neuronify.asked_challenge = challenge_asked_for().map(|index| (index, ASKED_AFTER_FRAMES));
+        if let Some(index) = page_asked_for() {
+            neuronify.landing_page = Page::of_challenge(ChallengeRef::BuiltIn(index));
+            neuronify.landing = neuronify
+                .landing
+                .take()
+                .map(|landing| landing.at(neuronify.landing_page.clone()));
+        }
         match opened {
             Some(Ok((origin, file))) => neuronify.open_saved(origin, file),
             Some(Err(error)) => {
@@ -472,9 +539,25 @@ impl Neuronify {
         }
     }
 
+    fn shelf_library(&self) -> &Library {
+        match self.shelf {
+            Shelf::Simulations => &self.library,
+            Shelf::Solutions => &self.solutions,
+            Shelf::Challenges => &self.own_challenges,
+        }
+    }
+
     fn saved(&mut self) -> Result<Vec<u8>, String> {
-        let meta = self.autosave.meta(&self.library, self.version);
+        let meta = self.autosave.meta(self.shelf_library(), self.version);
         self.saved_as(&meta)
+    }
+
+    fn shelf_bytes(&mut self) -> Result<Vec<u8>, String> {
+        if self.shelf != Shelf::Challenges {
+            return self.saved();
+        }
+        let meta = self.autosave.meta(self.shelf_library(), self.version);
+        challenge_file(&self.world, self.speed, &meta)
     }
 
     fn saved_as(&mut self, meta: &Meta) -> Result<Vec<u8>, String> {
@@ -484,7 +567,7 @@ impl Neuronify {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn save(&mut self) {
-        let meta = self.autosave.meta(&self.library, self.version);
+        let meta = self.autosave.meta(self.shelf_library(), self.version);
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Neuronify", &["neuronify"])
             .set_file_name(suggested_file_name(&meta.name))
@@ -538,7 +621,19 @@ impl Neuronify {
     fn note_edits(&mut self) {
         let edited = self.editor.take_edited();
         let settings_changed =
-            self.editor.take_settings_changed() && self.autosave.is_in(&self.library);
+            self.editor.take_settings_changed() && self.autosave.is_in(self.shelf_library());
+        if edited {
+            if let Some(session) = &mut self.challenge {
+                session.edited(input::now());
+            }
+        }
+        if self
+            .challenge
+            .as_ref()
+            .is_some_and(|session| session.shared)
+        {
+            return;
+        }
         if edited || settings_changed {
             self.autosave.edited(input::now());
             #[cfg(target_arch = "wasm32")]
@@ -548,8 +643,8 @@ impl Neuronify {
 
     #[cfg(target_arch = "wasm32")]
     fn back_up_edits(&mut self) {
-        match self.saved() {
-            Ok(bytes) => self.autosave.back_up(&self.library, bytes),
+        match self.shelf_bytes() {
+            Ok(bytes) => self.autosave.back_up(self.shelf_library(), bytes),
             Err(error) => log::error!("{error}"),
         }
     }
@@ -559,15 +654,431 @@ impl Neuronify {
         if !self.autosave.has_unsaved_edits() {
             return;
         }
-        match self.saved() {
-            Ok(bytes) => self.autosave.save(&mut self.library, bytes),
-            Err(error) => log::error!("{error}"),
+        let bytes = match self.shelf_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                log::error!("{error}");
+                return;
+            }
+        };
+        match self.shelf {
+            Shelf::Simulations => self.autosave.save(&mut self.library, bytes),
+            Shelf::Solutions => self.autosave.save(&mut self.solutions, bytes),
+            Shelf::Challenges => {
+                self.autosave.save(&mut self.own_challenges, bytes);
+                if let Some(rules) = challenges::rules_of(&self.world) {
+                    let id = self.autosave.id().to_owned();
+                    let named = self.own_challenges.get(&id).map(|saved| saved.name.clone());
+                    if named.is_some_and(|name| name != rules.name.trim()) {
+                        self.own_challenges.edit_details(&id, &rules.name, "");
+                    }
+                }
+            }
         }
     }
 
     fn show_landing(&mut self) {
         self.save_edits();
-        self.landing = Some(LandingScreen::new(true));
+        self.landing = Some(LandingScreen::new(true).at(self.landing_page.clone()));
+    }
+
+    fn challenge_speed(world: &hecs::World) -> f64 {
+        let route = world
+            .query::<&crate::arena::Route>()
+            .iter()
+            .next()
+            .is_some();
+        match (route, crate::gui::has_arena(world)) {
+            (true, _) => ROUTE_SPEED,
+            (false, true) => CREATURE_SPEED,
+            (false, false) => DEFAULT_SPEED,
+        }
+    }
+
+    fn enter_challenge(
+        &mut self,
+        challenge: Challenge,
+        circuit: hecs::World,
+        shared: bool,
+        autosave: Autosave,
+    ) {
+        let world =
+            challenges::prepare(&challenge, &circuit, &mut Dice::fresh()).unwrap_or_else(|error| {
+                log::error!("Could not prepare the challenge: {error}");
+                circuit
+            });
+        let speed = Self::challenge_speed(&world);
+        self.open_world(world, Milliseconds::ZERO, speed, autosave);
+        self.shelf = Shelf::Solutions;
+        self.editor.palette = Some(challenge.tools());
+        self.editor.compartments = false;
+        self.challenge = Some(Session::new(challenge, shared));
+    }
+
+    fn show_solution(&mut self) {
+        let Some(challenge) = self
+            .challenge
+            .as_ref()
+            .map(|session| session.challenge.clone())
+        else {
+            return;
+        };
+        let Some(answer) = challenges::reference(&challenge) else {
+            return;
+        };
+        let name = challenge.name().to_owned();
+        self.enter_challenge(challenge, answer, true, Autosave::copy_of(&name, ""));
+    }
+
+    fn own_challenge(&self, id: &str) -> Option<(Challenge, hecs::World)> {
+        let saved = self.own_challenges.get(id)?;
+        let mut world = crate::serialization::load(&saved.bytes).ok()?.world;
+        let mut rules = challenges::rules_of(&world)?;
+        rules.name = saved.name.clone();
+        challenges::set_rules(&mut world, rules);
+        Some((challenges::of(&world)?, world))
+    }
+
+    fn own_challenge_with(&self, challenge: u32) -> Option<String> {
+        self.own_challenges
+            .simulations()
+            .iter()
+            .find(|saved| {
+                crate::serialization::load(&saved.bytes)
+                    .ok()
+                    .and_then(|loaded| challenges::of(&loaded.world))
+                    .is_some_and(|found| found.id == challenge)
+            })
+            .map(|saved| saved.id.clone())
+    }
+
+    fn new_solution(&mut self, reference: ChallengeRef) {
+        let found = match &reference {
+            ChallengeRef::BuiltIn(index) => LADDER
+                .get(*index)
+                .and_then(|challenge| Some((challenge.clone(), challenge.world()?))),
+            ChallengeRef::Own(id) => self.own_challenge(id),
+        };
+        let Some((challenge, given)) = found else {
+            return;
+        };
+        self.landing_page = Page::of_challenge(reference);
+        let name = challenge.name().to_owned();
+        self.enter_challenge(challenge, given, false, Autosave::copy_of(&name, ""));
+    }
+
+    fn open_solution(&mut self, id: &str) {
+        let Some(saved) = self.solutions.get(id) else {
+            return;
+        };
+        let mut world = match crate::serialization::load(&saved.bytes) {
+            Ok(loaded) => loaded.world,
+            Err(error) => {
+                self.file_error = Some(FileError::load(error));
+                return;
+            }
+        };
+        let Some(mut challenge) = challenges::of(&world) else {
+            return;
+        };
+        if challenge.is_custom() {
+            let current = self
+                .own_challenge_with(challenge.id)
+                .and_then(|own| self.own_challenge(&own));
+            if let Some((own, _)) = current {
+                challenges::set_rules(&mut world, own.rules);
+                challenge = challenges::of(&world).unwrap_or(challenge);
+            }
+        }
+        let autosave = Autosave::saved(&self.solutions, id.to_owned());
+        self.enter_challenge(challenge, world, false, autosave);
+    }
+
+    fn author(&mut self, mut world: hecs::World, id: String) {
+        challenges::unlock_all(&mut world);
+        let speed = Self::challenge_speed(&world);
+        let autosave = Autosave::saved(&self.own_challenges, id.clone());
+        self.open_world(world, Milliseconds::ZERO, speed, autosave);
+        self.shelf = Shelf::Challenges;
+        self.authoring = true;
+        self.landing_page = Page::of_challenge(ChallengeRef::Own(id));
+    }
+
+    fn create_own_challenge(&mut self, world: hecs::World, name: &str) -> Option<String> {
+        let meta = Meta {
+            name: name.to_owned(),
+            description: String::new(),
+            app: self.version.to_owned(),
+        };
+        match challenge_file(&world, DEFAULT_SPEED, &meta) {
+            Ok(bytes) => Some(self.own_challenges.create(name, "", bytes)),
+            Err(error) => {
+                self.file_error = Some(FileError::save(error));
+                None
+            }
+        }
+    }
+
+    fn new_custom_id(&self) -> u32 {
+        let taken: Vec<u32> = self
+            .own_challenges
+            .simulations()
+            .iter()
+            .filter_map(|saved| crate::serialization::load(&saved.bytes).ok())
+            .filter_map(|loaded| challenges::of(&loaded.world))
+            .map(|challenge| challenge.id)
+            .collect();
+        challenges::new_custom_id(|id| taken.contains(&id))
+    }
+
+    fn new_own_challenge(&mut self) {
+        let rules = Rules::new(NEW_CHALLENGE, Task::Relay);
+        let world = challenges::new_custom(self.new_custom_id(), rules);
+        if let Some(id) = self.create_own_challenge(world, NEW_CHALLENGE) {
+            self.edit_own_challenge(&id);
+        }
+    }
+
+    fn copy_challenge(&mut self, index: usize) {
+        let Some(challenge) = LADDER.get(index) else {
+            return;
+        };
+        let Some(mut world) = challenge.world() else {
+            return;
+        };
+        crate::components::Setting::set_in(
+            crate::components::ChallengeKey {
+                id: self.new_custom_id(),
+                version: 0,
+            },
+            &mut world,
+        );
+        challenges::set_rules(&mut world, challenge.rules.clone());
+        if let Some(id) = self.create_own_challenge(world, challenge.name()) {
+            self.edit_own_challenge(&id);
+        }
+    }
+
+    fn edit_own_challenge(&mut self, id: &str) {
+        if let Some((_, world)) = self.own_challenge(id) {
+            self.author(world, id.to_owned());
+        }
+    }
+
+    fn choose_in_authoring(&mut self, choice: gui::AuthorChoice) {
+        use gui::AuthorChoice;
+        match choice {
+            AuthorChoice::Rules(rules) => {
+                challenges::set_rules(&mut self.world, rules);
+                self.autosave.edited(input::now());
+            }
+            AuthorChoice::Assign(role) => {
+                if let Some(entity) = self.editor.selection {
+                    challenges::assign(&mut self.world, entity, &role);
+                    self.autosave.edited(input::now());
+                }
+            }
+            AuthorChoice::AddMissingParts => {
+                if let Some(rules) = challenges::rules_of(&self.world) {
+                    challenges::add_missing_parts(&mut self.world, rules.task);
+                    challenges::unlock_all(&mut self.world);
+                    self.speed = Self::challenge_speed(&self.world);
+                    self.autosave.edited(input::now());
+                }
+            }
+            AuthorChoice::Try => {
+                self.autosave.edited(input::now());
+                self.save_edits();
+                let id = self.autosave.id().to_owned();
+                self.new_solution(ChallengeRef::Own(id));
+            }
+            AuthorChoice::Share => self.share_own_challenge(),
+        }
+    }
+
+    fn share_own_challenge(&mut self) {
+        let meta = self.autosave.meta(self.shelf_library(), self.version);
+        let bytes = challenge_file(&self.world, self.speed, &meta);
+        self.share_bytes(meta.name, bytes);
+    }
+
+    fn replays(&self) -> bool {
+        self.challenge
+            .as_ref()
+            .is_some_and(|session| session.replay.is_some())
+    }
+
+    fn solution_to_record(&self) -> Option<String> {
+        let session = self.challenge.as_ref()?;
+        let kept = self.autosave.is_in(&self.solutions) || self.autosave.has_unsaved_edits();
+        (!session.shared && kept).then(|| self.autosave.id().to_owned())
+    }
+
+    fn reveal(&mut self) {
+        let solution = self.solution_to_record();
+        if let Some(session) = &mut self.challenge {
+            session.reveal(&mut self.progress, solution.as_deref());
+        }
+    }
+
+    fn play_replay(&mut self, steps: u32) {
+        let Some(session) = &mut self.challenge else {
+            return;
+        };
+        let Some(replay) = &mut session.replay else {
+            return;
+        };
+        replay.advance(&session.challenge, steps);
+        if replay.is_done() {
+            self.reveal();
+        }
+    }
+
+    fn choose_in_replay(&mut self, choice: gui::ReplayChoice) {
+        use gui::ReplayChoice;
+        match choice {
+            ReplayChoice::Skip => self.reveal(),
+            ReplayChoice::Speed => {
+                let next = SPEEDS
+                    .iter()
+                    .copied()
+                    .find(|&speed| speed > self.speed)
+                    .unwrap_or(SPEEDS[0]);
+                self.speed = next;
+                self.editor.mark_settings_changed();
+            }
+            ReplayChoice::NextMiss | ReplayChoice::Seek(_) => {
+                let Some(session) = &mut self.challenge else {
+                    return;
+                };
+                let Some(replay) = &mut session.replay else {
+                    return;
+                };
+                let target = match choice {
+                    ReplayChoice::Seek(time) => Some(time),
+                    _ => replay.next_miss(),
+                };
+                if let Some(time) = target {
+                    if let Err(error) = replay.seek(&session.challenge, &self.world, time) {
+                        log::error!("Could not move the replay: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn choose_in_challenge(&mut self, choice: gui::ChallengeChoice) {
+        use gui::ChallengeChoice;
+        match choice {
+            ChallengeChoice::Run => {
+                if let Some(session) = &mut self.challenge {
+                    session.run(&self.world);
+                }
+            }
+            ChallengeChoice::Stop => {
+                if let Some(session) = &mut self.challenge {
+                    session.stop();
+                }
+            }
+            ChallengeChoice::Replay(choice) => self.choose_in_replay(choice),
+            ChallengeChoice::Next => {
+                let next = self
+                    .challenge
+                    .as_ref()
+                    .and_then(|session| self.progress.next_after(&session.challenge));
+                if let Some(next) = next {
+                    self.new_solution(ChallengeRef::BuiltIn(next));
+                }
+            }
+            ChallengeChoice::Solution => self.show_solution(),
+        }
+    }
+
+    fn challenge_bytes(&mut self) -> Option<(String, Result<Vec<u8>, String>)> {
+        let session = self.challenge.as_ref()?;
+        let challenge = session.challenge.clone();
+        let best = session
+            .verdict
+            .as_ref()
+            .filter(|verdict| verdict.passed && !session.is_stale())
+            .map(|verdict| format!("Scores {}", challenge.score().format(verdict.score)))
+            .unwrap_or_default();
+        let meta = Meta {
+            name: self.autosave.meta(self.shelf_library(), self.version).name,
+            description: best,
+            app: self.version.to_owned(),
+        };
+        let bytes = self.saved_as(&meta);
+        Some((meta.name, bytes))
+    }
+
+    fn share_challenge(&mut self) {
+        if let Some((name, bytes)) = self.challenge_bytes() {
+            self.share_bytes(name, bytes);
+        }
+    }
+
+    fn open_challenge_file(&mut self, challenge: Challenge, world: hecs::World) {
+        let played = world
+            .query::<&crate::components::Deletable>()
+            .iter()
+            .next()
+            .is_some();
+        let name = challenge.name().to_owned();
+        if !challenge.is_custom() || played {
+            if challenge.is_custom() && self.own_challenge_with(challenge.id).is_none() {
+                if let Ok(given) = challenges::given(&world) {
+                    self.create_own_challenge(given, &name);
+                }
+            }
+            self.enter_challenge(challenge, world, true, Autosave::copy_of(&name, ""));
+            return;
+        }
+        let own = match self.own_challenge_with(challenge.id) {
+            Some(own) => Some(own),
+            None => self.create_own_challenge(world, &name),
+        };
+        if let Some(own) = own {
+            self.new_solution(ChallengeRef::Own(own));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn share_bytes(&mut self, name: String, bytes: Result<Vec<u8>, String>) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Neuronify", &["neuronify"])
+            .set_file_name(suggested_file_name(&name))
+            .save_file()
+        else {
+            return;
+        };
+        let written = bytes.and_then(|bytes| {
+            std::fs::write(&path, bytes)
+                .map_err(|error| format!("Could not write {}: {error}", path.display()))
+        });
+        if let Err(error) = written {
+            log::error!("{error}");
+            self.file_error = Some(FileError::save(error));
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn share_bytes(&mut self, name: String, bytes: Result<Vec<u8>, String>) {
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.file_error = Some(FileError::save(error));
+                return;
+            }
+        };
+        let name = suggested_file_name(&name);
+        let sent = match crate::web::can_share(&name) {
+            true => crate::web::share(&bytes, &name),
+            false => crate::web::download(&bytes, &name),
+        };
+        if let Err(error) = sent {
+            log::error!("Could not share: {error:?}");
+        }
     }
 
     fn open_world(
@@ -578,6 +1089,10 @@ impl Neuronify {
         autosave: Autosave,
     ) {
         self.save_edits();
+        self.challenge = None;
+        self.authoring = false;
+        self.shelf = Shelf::Simulations;
+        self.editor.palette = None;
         self.autosave = autosave;
         self.file_error = None;
         self.origin = None;
@@ -657,6 +1172,10 @@ impl Neuronify {
 
     fn open_file(&mut self, file_name: &str, bytes: &[u8], import: bool) -> Result<(), String> {
         let saved = crate::serialization::load_from_bytes(bytes)?;
+        if let Some(challenge) = challenges::of(&saved.world) {
+            self.open_challenge_file(challenge, saved.world);
+            return Ok(());
+        }
         let (name, description) = details(bytes, file_name);
         let autosave = if import {
             let meta = Meta {
@@ -711,14 +1230,31 @@ impl visula::Simulation for Neuronify {
         crate::web::hide_loading_screen_when_ready();
         let reach = self.touch_reach * application.window.scale_factor();
         self.editor.touch_reach = camera::ground_length(application, reach);
-        self.library.poll();
-        if let Some(problem) = self.library.take_problem() {
-            log::error!("{problem}");
-            self.file_error = Some(FileError::save(problem));
+        for library in [
+            &mut self.library,
+            &mut self.solutions,
+            &mut self.own_challenges,
+        ] {
+            library.poll();
+            if let Some(problem) = library.take_problem() {
+                log::error!("{problem}");
+                self.file_error = Some(FileError::save(problem));
+            }
+        }
+        match self.asked_challenge {
+            Some((index, 0)) => {
+                self.asked_challenge = None;
+                self.new_solution(ChallengeRef::BuiltIn(index));
+            }
+            Some((index, frames)) => self.asked_challenge = Some((index, frames - 1)),
+            None => {}
         }
         self.note_edits();
         if self.autosave.is_due(input::now()) {
             self.save_edits();
+        }
+        if let Some(session) = &mut self.challenge {
+            session.advance(TRIAL_BUDGET, input::now, &self.world);
         }
 
         if self.tapped_background && !self.touches.may_double_tap(input::now()) {
@@ -750,11 +1286,23 @@ impl visula::Simulation for Neuronify {
         }
         let (feedback, pointer) = self.pointer_feedback();
         feedback.follow_dwell(&pointer, now);
-        for position in self.editor.take_presses() {
-            simulation::fire_nearby(&mut self.world, &mut self.engine, position);
-        }
+        let presses = self.editor.take_presses();
         let shown = self.landing.is_none() && self.about.is_none() && !sharing();
-        if self.running && shown {
+        if self.replays() {
+            if self.running && shown {
+                self.play_replay(simulation_steps);
+            }
+        } else {
+            for position in presses {
+                simulation::fire_nearby(&mut self.world, &mut self.engine, position);
+            }
+        }
+        let quiet = match &self.challenge {
+            Some(_) if !self.authoring => challenge_inputs(&self.world),
+            _ => Vec::new(),
+        };
+        self.engine.quiet(quiet);
+        if self.running && shown && !self.replays() {
             let start = self.time;
             simulation::step_simulation(
                 &mut self.world,
@@ -794,7 +1342,13 @@ impl visula::Simulation for Neuronify {
                     application.config.height as f32,
                 ) / pixels_per_point,
             );
-            let free = gui::canvas_area(screen, self.gui.rail_shown());
+            let panels = gui::Panels::of(
+                &self.world,
+                self.gui.rail_shown(),
+                self.challenge.is_some(),
+                self.authoring,
+            );
+            let free = gui::canvas_area(screen, panels);
             let free = egui::Rect::from_min_max(
                 (free.min.to_vec2() * pixels_per_point).to_pos2(),
                 (free.max.to_vec2() * pixels_per_point).to_pos2(),
@@ -822,10 +1376,15 @@ impl visula::Simulation for Neuronify {
             }
             (None, None, hint) => (None, hint.map(|hint| hint.string).unwrap_or_default()),
         };
+        let (shown_world, shown_time) =
+            match self.challenge.as_ref().and_then(|s| s.replay.as_ref()) {
+                Some(replay) => (replay.world(), replay.time()),
+                None => (&self.world, self.time),
+            };
         self.renderer.update(
             application,
-            &self.world,
-            self.time,
+            shown_world,
+            shown_time,
             self.theme,
             EditorMarks {
                 drawn_connection: &drawn_connection,
@@ -874,7 +1433,16 @@ impl visula::Simulation for Neuronify {
             return;
         }
         if let Some(landing) = &mut self.landing {
-            match landing.show(context, self.theme, &mut self.library) {
+            let libraries = Libraries {
+                simulations: &mut self.library,
+                solutions: &mut self.solutions,
+                challenges: &mut self.own_challenges,
+            };
+            let chosen = landing.show(context, self.theme, libraries, &self.progress);
+            if chosen.is_some() {
+                self.landing_page = landing.page();
+            }
+            match chosen {
                 Some(LandingChoice::Example {
                     name,
                     description,
@@ -904,6 +1472,15 @@ impl visula::Simulation for Neuronify {
                     )
                 }
                 Some(LandingChoice::BackToSimulation) => self.landing = None,
+                Some(LandingChoice::NewSolution(challenge)) => self.new_solution(challenge),
+                Some(LandingChoice::Solution(id)) => self.open_solution(&id),
+                Some(LandingChoice::NewChallenge) => self.new_own_challenge(),
+                Some(LandingChoice::EditChallenge(ChallengeRef::BuiltIn(index))) => {
+                    self.copy_challenge(index)
+                }
+                Some(LandingChoice::EditChallenge(ChallengeRef::Own(id))) => {
+                    self.edit_own_challenge(&id)
+                }
                 Some(LandingChoice::About) => self.about = Some(AboutScreen::new(self.version)),
                 None => {}
             }
@@ -913,6 +1490,19 @@ impl visula::Simulation for Neuronify {
         let drawing = feedback.shows_loupe(&pointer);
         let speed = self.speed;
         let stimulate_pulse = self.fire_hint.pulse(self.editor.tool, input::now());
+        let replayed = self
+            .challenge
+            .as_ref()
+            .and_then(|session| session.replay.as_ref())
+            .map(|replay| replay.world());
+        let live = live_readout(replayed.unwrap_or(&self.world));
+        let challenge = challenge_view(
+            self.challenge.as_ref(),
+            &self.progress,
+            self.autosave.id(),
+            live,
+            self.speed,
+        );
         let controls = gui::Controls {
             editor: &mut self.editor,
             world: &mut self.world,
@@ -923,6 +1513,9 @@ impl visula::Simulation for Neuronify {
             fps: self.frame_clock.fps(),
             saving: self.saving,
             stimulate_pulse,
+            challenge,
+            authoring: self.authoring,
+            replayed,
         };
         let chosen = match drawing {
             true => None,
@@ -935,8 +1528,11 @@ impl visula::Simulation for Neuronify {
             Some(MenuChoice::Examples) => self.show_landing(),
             Some(MenuChoice::About) => self.about = Some(AboutScreen::new(self.version)),
             Some(MenuChoice::Save) => self.save(),
+            Some(MenuChoice::Share) if self.challenge.is_some() => self.share_challenge(),
             Some(MenuChoice::Share) => self.share(),
             Some(MenuChoice::Open) => self.open(),
+            Some(MenuChoice::Challenge(choice)) => self.choose_in_challenge(choice),
+            Some(MenuChoice::Author(choice)) => self.choose_in_authoring(choice),
             None => {}
         }
         if let Some(hint) = self.connection_hint() {
@@ -1086,4 +1682,75 @@ impl visula::Simulation for Neuronify {
             _ => {}
         }
     }
+}
+
+fn live_readout(world: &hecs::World) -> Option<String> {
+    let learning = world
+        .query::<&Plasticity>()
+        .with::<&ChallengePart>()
+        .iter()
+        .next()
+        .map(Plasticity::relative);
+    if let Some(weight) = learning {
+        return Some(format!("synapse at {:.0} %", 100.0 * weight));
+    }
+    world
+        .query::<&crate::arena::Meals>()
+        .iter()
+        .next()
+        .map(|meals| format!("eaten {}", meals.eaten))
+}
+
+fn challenge_inputs(world: &hecs::World) -> Vec<Entity> {
+    world
+        .query::<(
+            Entity,
+            Option<&PoissonGenerator>,
+            Option<&RegularSpikeGenerator>,
+            Option<&crate::arena::LightSensor>,
+        )>()
+        .with::<&Locked>()
+        .iter()
+        .filter(|(_, poisson, regular, eye)| {
+            poisson.is_some() || regular.is_some() || eye.is_some()
+        })
+        .map(|(entity, ..)| entity)
+        .collect()
+}
+
+fn challenge_view<'a>(
+    session: Option<&'a Session>,
+    progress: &Progress,
+    solution: &str,
+    live: Option<String>,
+    speed: f64,
+) -> Option<gui::ChallengeView<'a>> {
+    let session = session?;
+    let challenge = &session.challenge;
+    let replay = session.replay.as_ref().map(|replay| gui::ReplayView {
+        time: replay.time(),
+        end: replay.end(),
+        marks: &replay.marks,
+        speed,
+        next_miss: replay.next_miss().is_some(),
+    });
+    let kept = progress
+        .solution(challenge, solution)
+        .map_or(0, |kept| kept.stars);
+    Some(gui::ChallengeView {
+        challenge,
+        stars: session
+            .verdict
+            .as_ref()
+            .map_or(kept, |verdict| verdict.stars),
+        best: progress.best_score(challenge),
+        shared: session.shared,
+        stale: session.is_stale(),
+        verdict: session.verdict.as_ref(),
+        waiting: session.waiting(),
+        improved: session.improved,
+        next: progress.next_after(challenge).is_some(),
+        live,
+        replay,
+    })
 }

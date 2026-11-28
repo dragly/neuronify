@@ -11,6 +11,8 @@ use crate::serialization::{self, Meta, LONGEST_DESCRIPTION};
 #[cfg(target_arch = "wasm32")]
 use browser::Store;
 #[cfg(not(target_arch = "wasm32"))]
+pub use folder::data_directory;
+#[cfg(not(target_arch = "wasm32"))]
 use folder::Store;
 
 pub const UNTITLED: &str = "Untitled";
@@ -26,29 +28,68 @@ pub struct SavedSimulation {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shelf {
+    #[default]
+    Simulations,
+    Solutions,
+    Challenges,
+}
+
+impl Shelf {
+    pub fn folder(self) -> &'static str {
+        match self {
+            Shelf::Simulations => "simulations",
+            Shelf::Solutions => "challenges/solutions",
+            Shelf::Challenges => "challenges/own",
+        }
+    }
+
+    pub fn database(self) -> &'static str {
+        match self {
+            Shelf::Simulations => "neuronify",
+            Shelf::Solutions => "neuronify-solutions",
+            Shelf::Challenges => "neuronify-own-challenges",
+        }
+    }
+
+    pub fn backup_prefix(self) -> &'static str {
+        match self {
+            Shelf::Simulations => "neuronify-unsaved-",
+            Shelf::Solutions => "neuronify-solution-unsaved-",
+            Shelf::Challenges => "neuronify-challenge-unsaved-",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Library {
     simulations: Vec<SavedSimulation>,
     store: Option<Store>,
     revision: u64,
     problems: Vec<String>,
+    shelf: Shelf,
 }
 
 impl Library {
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open() -> Library {
-        let Some(store) = Store::in_data_directory() else {
+    pub fn open(shelf: Shelf) -> Library {
+        let Some(store) = Store::in_data_directory(shelf) else {
             log::error!("Found no folder to save simulations in");
-            return Library::default();
+            return Library {
+                shelf,
+                ..Default::default()
+            };
         };
-        Library::in_folder(store)
+        Library::in_folder(store, shelf)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn in_folder(mut store: Store) -> Library {
+    fn in_folder(mut store: Store, shelf: Shelf) -> Library {
         let read = store.read_all();
         let mut library = Library {
             store: Some(store),
+            shelf,
             ..Default::default()
         };
         for simulation in read {
@@ -59,11 +100,16 @@ impl Library {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn open() -> Library {
+    pub fn open(shelf: Shelf) -> Library {
         Library {
-            store: Some(Store::open()),
+            store: Some(Store::open(shelf)),
+            shelf,
             ..Default::default()
         }
+    }
+
+    pub fn shelf(&self) -> Shelf {
+        self.shelf
     }
 
     pub fn poll(&mut self) {
@@ -206,7 +252,9 @@ impl Library {
         self.sort();
         self.revision += 1;
         #[cfg(target_arch = "wasm32")]
-        browser::remember_count(self.simulations.len());
+        if self.shelf == Shelf::Simulations {
+            browser::remember_count(self.simulations.len());
+        }
     }
 
     fn sort(&mut self) {
@@ -285,6 +333,10 @@ impl Autosave {
             description,
             last_edit: None,
         }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub fn meta(&self, library: &Library, app: &str) -> Meta {

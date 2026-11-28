@@ -30,7 +30,7 @@ pub fn step_simulation(
     engine.touch(world, touched(world, touch));
     let duration = steps as f64 * DT;
     crate::stimuli::advance(world, engine, *time, duration);
-    script::run(world, engine, steps);
+    crate::arena::run(world, engine, steps);
     *time = engine.time();
     engine.reflect(world);
     update_firing_rates(world, engine.spikes(), duration, *time);

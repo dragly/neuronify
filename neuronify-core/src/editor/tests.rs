@@ -7,6 +7,7 @@ use crate::measurement::Meter;
 use crate::note::Annotation;
 use crate::simulation::{fire_nearby, step_physics, step_simulation, Engine};
 use crate::stimuli::regular_spike_generator::RegularSpikeGenerator;
+use crate::stimuli::Stimulus;
 use std::collections::HashMap;
 
 fn at(x: f32, z: f32) -> Vec3 {
@@ -163,6 +164,21 @@ fn with_compartments_an_inhibitory_generator_connects_with_a_synapse() {
     assert!(connected(&world, generator, target));
     assert_eq!(count::<CurrentSynapse>(&world), 1);
     assert_eq!(count::<Compartment>(&world), 0);
+}
+
+#[test]
+fn locked_parts_outside_the_challenge_cannot_be_wired() {
+    let mut world = World::new();
+    let hidden = Element::Stimulus(Stimulus::PoissonGenerator).spawn(&mut world, at(0.0, 0.0));
+    let part = Element::Stimulus(Stimulus::PoissonGenerator).spawn(&mut world, at(0.0, 20.0));
+    world.insert_one(hidden, Locked).unwrap();
+    world.insert(part, (Locked, ChallengePart(0))).unwrap();
+    let target = neuron(&mut world, at(0.0, 10.0));
+    let mut editor = editor(Tool::StaticConnection);
+    drag(&mut editor, &mut world, &[at(0.0, 0.5), at(0.0, 9.5)]);
+    assert!(!connected(&world, hidden, target));
+    drag(&mut editor, &mut world, &[at(0.0, 19.5), at(0.0, 10.5)]);
+    assert!(connected(&world, part, target));
 }
 
 #[test]

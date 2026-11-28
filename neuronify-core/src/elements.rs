@@ -6,7 +6,7 @@ use crate::note;
 use crate::simulation::model::cable_between;
 use crate::stimuli::Stimulus;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Element {
     ExcitatoryNeuron,
     InhibitoryNeuron,

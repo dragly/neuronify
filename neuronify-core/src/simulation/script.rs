@@ -38,19 +38,36 @@ pub fn due(world: &World, first: u64, steps: u32) -> Vec<(u32, Entity)> {
 }
 
 pub fn run(world: &World, engine: &mut Engine, steps: u32) {
+    let (presses, cuts) = cuts(world, engine, steps);
+    engine.run_cut(steps, &cuts, |engine, cut| {
+        press(world, engine, &presses, cut)
+    });
+}
+
+pub fn run_more(world: &World, engine: &mut Engine, steps: u32) {
+    let (presses, cuts) = cuts(world, engine, steps);
+    engine.run_cut_more(steps, &cuts, |engine, cut| {
+        press(world, engine, &presses, cut)
+    });
+}
+
+fn cuts(world: &World, engine: &Engine, steps: u32) -> (Vec<(u32, Entity)>, Vec<u32>) {
     let presses = due(world, step_index(engine.time()), steps);
     let mut cuts: Vec<u32> = presses.iter().map(|&(offset, _)| offset).collect();
     cuts.dedup();
-    engine.run_cut(steps, &cuts, |engine, cut| {
-        for &(_, entity) in presses.iter().filter(|&&(offset, _)| offset == cut) {
-            engine.fire(world, entity);
-        }
-    });
+    (presses, cuts)
+}
+
+fn press(world: &World, engine: &mut Engine, presses: &[(u32, Entity)], cut: u32) {
+    for &(_, entity) in presses.iter().filter(|&&(offset, _)| offset == cut) {
+        engine.fire(world, entity);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arena::Vehicle;
     use crate::elements::{spawn_connection, Element};
     use crate::simulation::step_simulation;
     use crate::stimuli::Stimulus;
@@ -67,7 +84,15 @@ mod tests {
     }
 
     fn spike_times(presses: Vec<Milliseconds>, chunk: u32, until: Milliseconds) -> Vec<f64> {
-        let mut world = World::new();
+        spike_times_in(World::new(), presses, chunk, until)
+    }
+
+    fn spike_times_in(
+        mut world: World,
+        presses: Vec<Milliseconds>,
+        chunk: u32,
+        until: Milliseconds,
+    ) -> Vec<f64> {
         let sensor = sensor_and_neuron(&mut world, presses);
         let (mut engine, mut time) = (Engine::default(), Milliseconds::ZERO);
         let mut times = Vec::new();
@@ -107,6 +132,26 @@ mod tests {
             );
         }
         assert_eq!(whole.len(), 4);
+    }
+
+    #[test]
+    fn presses_fire_at_the_same_steps_while_a_creature_moves_on_its_ticks() {
+        let presses = vec![
+            Milliseconds(0.0),
+            PRESS,
+            Milliseconds(10.0125),
+            Milliseconds(17.3),
+        ];
+        let alone = spike_times(presses.clone(), 1000, Milliseconds(25.0));
+        for chunk in [1, 3, 40, 401, 1000] {
+            let mut world = World::new();
+            world.spawn((Vehicle::default(),));
+            assert_eq!(
+                spike_times_in(world, presses.clone(), chunk, Milliseconds(25.0)),
+                alone
+            );
+        }
+        assert_eq!(alone.len(), 4);
     }
 
     #[test]

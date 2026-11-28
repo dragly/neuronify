@@ -147,15 +147,17 @@ impl Rail {
         self.stroke_open = false;
     }
 
-    fn shown_for(&self, group: ToolGroup, current: Tool) -> Tool {
-        if group.tools().contains(&current) {
-            return current;
+    fn shown_for(&self, group: ToolGroup, editor: &Editor) -> Tool {
+        let tools = permitted(group, editor);
+        if tools.contains(&editor.tool) {
+            return editor.tool;
         }
         self.recent
             .iter()
             .rev()
             .copied()
-            .find(|tool| group.tools().contains(tool))
+            .find(|tool| tools.contains(tool))
+            .or(tools.first().copied())
             .unwrap_or(group.tools()[0])
     }
 
@@ -204,6 +206,7 @@ impl Rail {
                 } if modifiers.is_none() => SECTIONS
                     .into_iter()
                     .flatten()
+                    .filter(|(slot, _)| offered(*slot, editor))
                     .find(|(_, shortcut)| *shortcut == key),
                 _ => None,
             })
@@ -214,10 +217,10 @@ impl Rail {
         let tool = match slot {
             Slot::Tool(tool) => tool,
             Slot::Group(group) => {
-                let tools = group.tools();
+                let tools = permitted(group, editor);
                 match tools.iter().position(|tool| *tool == editor.tool) {
                     Some(index) => tools[(index + 1) % tools.len()],
-                    None => self.shown_for(group, editor.tool),
+                    None => self.shown_for(group, editor),
                 }
             }
         };
@@ -297,6 +300,9 @@ impl Rail {
                                         }
                                     }
                                     for &(slot, key) in section {
+                                        if !offered(slot, editor) {
+                                            continue;
+                                        }
                                         match slot {
                                             Slot::Tool(tool) => {
                                                 let response = tool_item(
@@ -319,7 +325,7 @@ impl Rail {
                                                 }
                                             }
                                             Slot::Group(group) => {
-                                                let shown = self.shown_for(group, editor.tool);
+                                                let shown = self.shown_for(group, editor);
                                                 let on = group.tools().contains(&editor.tool);
                                                 let compartments = editor.compartments;
                                                 let response = item(
@@ -464,6 +470,7 @@ impl Rail {
                     };
                     heading(ui, chrome, group.label(), ROW_INSET);
                     match group {
+                        _ if editor.palette.is_some() => {}
                         ToolGroup::Neurons => morphology_picker(
                             ui,
                             chrome,
@@ -474,9 +481,10 @@ impl Rail {
                         ToolGroup::Stimuli => hint(ui, chrome, STIMULUS_HINT, ROW_INSET),
                         ToolGroup::Connections | ToolGroup::Meters => {}
                     }
-                    for &tool in group.tools() {
+                    for tool in permitted(group, editor) {
                         let on = editor.tool == tool;
-                        if option(ui, chrome, theme, tool, on, editor.compartments).clicked() {
+                        let response = option(ui, chrome, theme, tool, on, editor.compartments);
+                        if response.clicked() {
                             self.choose(editor, tool);
                         }
                     }
@@ -592,6 +600,9 @@ impl Rail {
                                 ITEM_HEIGHT,
                             );
                             for tool in [Tool::Edit, Tool::Stimulate, Tool::Erase] {
+                                if !editor.permits(tool) {
+                                    continue;
+                                }
                                 let on = editor.tool == tool;
                                 let response = ui
                                     .allocate_ui(slot, |ui| {
@@ -738,20 +749,25 @@ impl Rail {
                                 ToolGroup::Stimuli,
                                 ToolGroup::Connections,
                             ]
-                            .map(|group| (Some(group), group.label(), group.tools()));
+                            .map(|group| (Some(group), group.label(), permitted(group, editor)));
                             let measuring: Vec<Tool> = ToolGroup::Meters
                                 .tools()
                                 .iter()
                                 .copied()
                                 .chain([Tool::Place(Element::Note)])
+                                .filter(|&tool| editor.permits(tool))
                                 .collect();
                             for (group, label, tools) in groups.into_iter().chain([(
                                 None,
                                 "Measure and annotate",
-                                &measuring[..],
+                                measuring,
                             )]) {
+                                if tools.is_empty() {
+                                    continue;
+                                }
                                 heading(ui, chrome, label, 0.0);
                                 match group {
+                                    _ if editor.palette.is_some() => {}
                                     Some(ToolGroup::Neurons) => morphology_picker(
                                         ui,
                                         chrome,
@@ -772,7 +788,7 @@ impl Rail {
                                             TILE_HEIGHT,
                                         );
                                         for &tool in row {
-                                            if tile(
+                                            let response = tile(
                                                 ui,
                                                 chrome,
                                                 theme,
@@ -780,9 +796,8 @@ impl Rail {
                                                 size,
                                                 editor.tool == tool,
                                                 editor.compartments,
-                                            )
-                                            .clicked()
-                                            {
+                                            );
+                                            if response.clicked() {
                                                 self.choose(editor, tool);
                                                 editor.selection = None;
                                             }
@@ -796,6 +811,22 @@ impl Rail {
             })
             .response
             .rect
+    }
+}
+
+fn permitted(group: ToolGroup, editor: &Editor) -> Vec<Tool> {
+    group
+        .tools()
+        .iter()
+        .copied()
+        .filter(|&tool| editor.permits(tool))
+        .collect()
+}
+
+fn offered(slot: Slot, editor: &Editor) -> bool {
+    match slot {
+        Slot::Tool(tool) => editor.permits(tool),
+        Slot::Group(group) => !permitted(group, editor).is_empty(),
     }
 }
 
