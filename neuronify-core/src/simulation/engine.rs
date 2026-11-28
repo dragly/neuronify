@@ -991,6 +991,7 @@ impl Engine {
                     alpha: synapse.alpha_function,
                     exponential: synapse.exponential,
                     linear: synapse.linear,
+                    learning: None,
                 });
                 self.network
                     .connect(source, Target::Current(index), synapse.delay);
@@ -1408,7 +1409,7 @@ impl Engine {
                         pending.entry(entity).or_default().fire.push(time);
                     }
                 }
-                Target::Conductance(_) | Target::Current(_) => {}
+                Target::Conductance(_) | Target::Current(_) | Target::Learn(_) => {}
             }
         }
         for place in &self.nodes {
