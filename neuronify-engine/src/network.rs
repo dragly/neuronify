@@ -22,6 +22,7 @@ pub enum Target {
     Adaptation(usize),
     Burst(usize),
     Fire { tree: usize, soma: usize },
+    Learn(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,13 +48,83 @@ pub struct CurrentSynapse {
     pub alpha: bool,
     pub exponential: f64,
     pub linear: f64,
+    pub learning: Option<Learning>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stdp {
+    pub potentiation: f64,
+    pub depression: f64,
+    pub potentiation_window: Milliseconds,
+    pub depression_window: Milliseconds,
+    pub ceiling: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trace {
+    pub value: f64,
+    pub at: Milliseconds,
+}
+
+impl Default for Trace {
+    fn default() -> Self {
+        Trace {
+            value: 0.0,
+            at: Milliseconds::ZERO,
+        }
+    }
+}
+
+impl Trace {
+    pub fn at(self, time: Milliseconds, window: Milliseconds) -> f64 {
+        self.value * (-((time - self.at) / window).max(0.0)).exp()
+    }
+
+    fn bump(&mut self, time: Milliseconds, window: Milliseconds) {
+        self.value = self.at(time, window) + 1.0;
+        self.at = time;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Learning {
+    pub rule: Stdp,
+    pub weight: f64,
+    pub arrivals: Trace,
+    pub firings: Trace,
+}
+
+impl Learning {
+    pub fn new(rule: Stdp, weight: f64) -> Learning {
+        Learning {
+            rule,
+            weight: weight.clamp(0.0, rule.ceiling),
+            arrivals: Trace::default(),
+            firings: Trace::default(),
+        }
+    }
+
+    fn arrive(&mut self, time: Milliseconds) {
+        let rule = self.rule;
+        let change = rule.depression * self.firings.at(time, rule.depression_window);
+        self.weight = (self.weight - change).clamp(0.0, rule.ceiling);
+        self.arrivals.bump(time, rule.potentiation_window);
+    }
+
+    fn fire(&mut self, time: Milliseconds) {
+        let rule = self.rule;
+        let change = rule.potentiation * self.arrivals.at(time, rule.potentiation_window);
+        self.weight = (self.weight + change).clamp(0.0, rule.ceiling);
+        self.firings.bump(time, rule.depression_window);
+    }
 }
 
 impl CurrentSynapse {
     fn current(&self) -> Nanoamperes {
+        let weight = self.learning.map_or(1.0, |learning| learning.weight);
         match self.alpha {
-            true => self.maximum * self.linear * self.exponential,
-            false => self.maximum * self.exponential,
+            true => self.maximum * weight * self.linear * self.exponential,
+            false => self.maximum * weight * self.exponential,
         }
     }
 
@@ -451,13 +522,24 @@ impl Network {
         }
     }
 
-    fn deliver(&mut self, target: Target) {
+    fn deliver(&mut self, target: Target, time: Milliseconds) {
         match target {
             Target::Conductance(index) => {
                 let synapse = &mut self.conductances[index];
                 synapse.open += synapse.weight;
             }
-            Target::Current(index) => self.currents[index].trigger(),
+            Target::Current(index) => {
+                let synapse = &mut self.currents[index];
+                if let Some(learning) = &mut synapse.learning {
+                    learning.arrive(time);
+                }
+                synapse.trigger();
+            }
+            Target::Learn(index) => {
+                if let Some(learning) = &mut self.currents[index].learning {
+                    learning.fire(time);
+                }
+            }
             Target::Adaptation(index) => {
                 let adaptation = &mut self.adaptations[index];
                 adaptation.conductance += adaptation.increment;
@@ -503,7 +585,7 @@ impl Network {
             .filter(|next| next.time <= time)
             .map(PeekMut::pop)
         {
-            self.deliver(pending.target);
+            self.deliver(pending.target, pending.time);
         }
         for index in 0..self.generators.len() {
             let generator = &mut self.generators[index];
@@ -684,6 +766,7 @@ mod tests {
             alpha: false,
             exponential: 0.0,
             linear: 0.0,
+            learning: None,
         });
         network.connect(generator, Target::Current(synapse), Milliseconds(5.0));
         let events = run(&mut network, 160.0);
@@ -788,6 +871,7 @@ mod tests {
                 alpha: true,
                 exponential: 0.0,
                 linear: 0.0,
+                learning: None,
             });
             network.connect(generator, Target::Current(synapse), Milliseconds(3.0));
             (network, site)
@@ -812,5 +896,83 @@ mod tests {
         assert!(a.len() > 10);
         assert_eq!(a, b);
         assert_eq!(original.voltage(site), copy.voltage(site));
+    }
+
+    const RULE: Stdp = Stdp {
+        potentiation: 0.05,
+        depression: 0.0525,
+        potentiation_window: Milliseconds(20.0),
+        depression_window: Milliseconds(20.0),
+        ceiling: 1.0,
+    };
+
+    fn paired_weight(lead: f64, start: f64) -> f64 {
+        let mut network = Network::new(DT, CELSIUS);
+        let (site, neuron) = point_neuron(&mut network);
+        let interval = Milliseconds(100.0);
+        let pre = network.source();
+        network.add_generator(pre, Rhythm::Regular { interval }, Milliseconds::ZERO);
+        let teacher = network.source();
+        let teacher_since = Milliseconds(-lead);
+        network.add_generator(teacher, Rhythm::Regular { interval }, teacher_since);
+        let silent = |learning| CurrentSynapse {
+            site,
+            maximum: Nanoamperes(6.0),
+            tau: Milliseconds(2.0),
+            alpha: false,
+            exponential: 0.0,
+            linear: 0.0,
+            learning,
+        };
+        let plastic = network.add_current(silent(Some(Learning::new(RULE, start))));
+        network.currents[plastic].maximum = Nanoamperes(0.01);
+        let teaching = network.add_current(silent(None));
+        network.connect(pre, Target::Current(plastic), Milliseconds(1.0));
+        network.connect(teacher, Target::Current(teaching), Milliseconds(1.0));
+        network.connect(neuron, Target::Learn(plastic), Milliseconds::ZERO);
+        run(&mut network, 1000.0);
+        network.currents[plastic].learning.unwrap().weight
+    }
+
+    #[test]
+    fn arrivals_just_before_the_neuron_fires_strengthen_the_synapse() {
+        let weight = paired_weight(5.0, 0.3);
+        assert!(weight > 0.6, "{weight}");
+    }
+
+    #[test]
+    fn arrivals_just_after_the_neuron_fired_weaken_the_synapse() {
+        let weight = paired_weight(-8.0, 0.7);
+        assert!(weight < 0.4, "{weight}");
+    }
+
+    #[test]
+    fn arrivals_far_from_any_firing_leave_the_synapse_almost_unchanged() {
+        let weight = paired_weight(50.0, 0.5);
+        assert!((weight - 0.5).abs() < 0.05, "{weight}");
+    }
+
+    #[test]
+    fn learning_keeps_the_weight_between_zero_and_its_ceiling() {
+        assert_eq!(paired_weight(3.0, 0.95), RULE.ceiling);
+        let depressed = paired_weight(-3.0, 0.05);
+        assert!((0.0..0.01).contains(&depressed), "{depressed}");
+    }
+
+    #[test]
+    fn the_learned_weight_scales_the_synaptic_current() {
+        let mut network = Network::new(DT, CELSIUS);
+        let (site, _) = point_neuron(&mut network);
+        let synapse = |weight| CurrentSynapse {
+            site,
+            maximum: Nanoamperes(2.0),
+            tau: Milliseconds(2.0),
+            alpha: false,
+            exponential: 1.0,
+            linear: 0.0,
+            learning: Some(Learning::new(RULE, weight)),
+        };
+        assert_eq!(synapse(0.25).current(), Nanoamperes(0.5));
+        assert_eq!(synapse(5.0).current(), Nanoamperes(2.0));
     }
 }
