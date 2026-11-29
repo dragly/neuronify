@@ -30,6 +30,7 @@ pub fn crossing_time(synapse: &CurrentSynapse) -> Milliseconds {
 
 struct Release {
     bound: f32,
+    level: f64,
     pending: Vec<Milliseconds>,
     crossing: Milliseconds,
     particles: usize,
@@ -52,23 +53,27 @@ pub struct Landings(HashMap<Entity, Landing>);
 struct Landing {
     opened: Option<Milliseconds>,
     pending: Vec<Milliseconds>,
+    level: f64,
 }
 
 impl Landings {
-    fn last_opened(&mut self, synapse: Entity, pending: &[Milliseconds]) -> Option<Milliseconds> {
-        if pending.is_empty() && !self.0.contains_key(&synapse) {
-            return None;
-        }
+    fn last_opened(
+        &mut self,
+        synapse: Entity,
+        release: &Release,
+        now: Milliseconds,
+    ) -> Option<Milliseconds> {
         let landing = self.0.entry(synapse).or_default();
         let landed = landing
             .pending
             .iter()
             .copied()
-            .filter(|opening| !pending.contains(opening))
+            .filter(|opening| !release.pending.contains(opening))
             .reduce(Milliseconds::max);
-        landing.opened = landed.or(landing.opened);
-        landing.pending.clear();
-        landing.pending.extend_from_slice(pending);
+        let unseen = (release.level > landing.level).then_some(now);
+        landing.opened = landed.or(unseen).or(landing.opened);
+        landing.pending.clone_from(&release.pending);
+        landing.level = release.level;
         landing.opened
     }
 }
@@ -81,6 +86,7 @@ fn release(world: &World, entity: Entity, connection: &Connection) -> Option<Rel
         };
         return Some(Release {
             bound: bound.clamp(0.0, 1.0) as f32,
+            level: synapse.exponential,
             pending: synapse.triggers.clone(),
             crossing: crossing_time(&synapse),
             particles: PARTICLES,
@@ -100,6 +106,7 @@ fn release(world: &World, entity: Entity, connection: &Connection) -> Option<Rel
     };
     Some(Release {
         bound: bound.clamp(0.0, 1.0) as f32,
+        level: state.open.0,
         pending: state.pending.clone(),
         crossing: ending.delay,
         particles: (PARTICLES as f64 * connection.strength.min(1.0)).ceil() as usize,
@@ -227,7 +234,7 @@ fn particles(
         let Some(release) = release(world, entity, &connection) else {
             continue;
         };
-        let opened = landings.last_opened(entity, &release.pending);
+        let opened = landings.last_opened(entity, &release, now);
         let crossings = release.crossings(now);
         if release.bound < FAINTEST_BOUND && crossings.is_empty() {
             continue;
@@ -335,7 +342,11 @@ mod tests {
 
     impl Firing {
         fn step(&mut self, world: &mut World) -> Particles {
-            step_simulation(world, &mut self.engine, &mut self.time, 1, None);
+            self.frame(world, 1)
+        }
+
+        fn frame(&mut self, world: &mut World, steps: u32) -> Particles {
+            step_simulation(world, &mut self.engine, &mut self.time, steps, None);
             let palette = Theme::Dark.palette();
             let radii = compartment_radii(world);
             particles(
@@ -590,6 +601,41 @@ mod tests {
     fn landed_particles_stay_where_they_landed_in_a_simulation_opened_again() {
         let (_, landings) = two_puffs_remembering(Landings::default());
         assert_landed_particles_stay(&two_puffs_remembering(landings).0);
+    }
+
+    #[test]
+    fn particles_that_cross_between_two_frames_land_in_new_spots() {
+        let mut ending = axon_ending(Element::ExcitatoryNeuron, 1.0);
+        ending
+            .world
+            .get::<&mut ConductanceSynapse>(ending.ending)
+            .unwrap()
+            .delay = Milliseconds(0.1);
+        let mut firing = fire(&mut ending.world, ending.source);
+        let mut puffs: Vec<Vec<Vec3>> = Vec::new();
+        for puff in 0..4 {
+            if puff > 0 {
+                firing.engine.fire(&ending.world, ending.source);
+            }
+            let mut spots = None;
+            for _ in 0..40 {
+                let particles = firing.frame(&mut ending.world, 40);
+                assert!(particles.flying.is_empty());
+                if spots.is_none() && !particles.landed.is_empty() {
+                    spots = Some(
+                        particles
+                            .landed
+                            .iter()
+                            .map(|particle| particle.position)
+                            .collect(),
+                    );
+                }
+            }
+            puffs.push(spots.expect("each spike should release transmitter"));
+        }
+        assert!(puffs.windows(2).all(|pair| pair[1]
+            .iter()
+            .all(|spot| pair[0].iter().all(|other| spot.distance(*other) > 0.01))));
     }
 
     #[test]
