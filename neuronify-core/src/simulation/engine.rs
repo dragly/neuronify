@@ -521,6 +521,10 @@ impl Engine {
 
     pub fn run(&mut self, steps: u32) {
         self.spikes.clear();
+        self.run_more(steps);
+    }
+
+    pub fn run_more(&mut self, steps: u32) {
         for _ in 0..steps {
             self.network.step();
         }
@@ -529,6 +533,17 @@ impl Engine {
             entity: sources[event.source],
             time: event.time,
         }));
+    }
+
+    pub fn run_cut(&mut self, steps: u32, cuts: &[u32], mut at_cut: impl FnMut(&mut Engine, u32)) {
+        self.spikes.clear();
+        let mut done = 0;
+        for &cut in cuts.iter().take_while(|&&cut| cut < steps) {
+            self.run_more(cut - done);
+            done = cut;
+            at_cut(self, cut);
+        }
+        self.run_more(steps - done);
     }
 
     fn rebuild(&mut self, world: &World) {

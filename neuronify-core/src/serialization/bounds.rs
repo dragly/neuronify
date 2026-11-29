@@ -6,6 +6,7 @@ use hecs::World;
 
 use crate::components::*;
 use crate::constants::RESTING_POTENTIAL;
+use crate::simulation::script::Script;
 
 pub const POSITIONS: RangeInclusive<f32> = -1e6..=1e6;
 pub const MOTIONS: RangeInclusive<f32> = -1e6..=1e6;
@@ -45,6 +46,7 @@ pub const CONDUCTANCE_DENSITIES: RangeInclusive<SiemensPerSquareCentimetre> =
 pub const SQUID_TEMPERATURES: RangeInclusive<Celsius> = Celsius(0.0)..=Celsius(35.0);
 pub const MAMMAL_TEMPERATURES: RangeInclusive<Celsius> = Celsius(20.0)..=Celsius(42.0);
 pub const ANGLES: RangeInclusive<f64> = 0.0..=TAU;
+pub const PRESS_TIMES: RangeInclusive<Milliseconds> = Milliseconds(0.0)..=Milliseconds(1e9);
 
 pub fn bound(world: &mut World) {
     let preparation = Preparation::of(world);
@@ -134,6 +136,10 @@ pub fn bound(world: &mut World) {
         for list in [&mut events.adaptation, &mut events.burst, &mut events.fire] {
             list.retain(|time| time.is_finite());
         }
+    }
+    for script in world.query_mut::<&mut Script>() {
+        script.presses.retain(|time| PRESS_TIMES.contains(time));
+        script.presses.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
     for connection in world.query_mut::<&mut Connection>() {
         within(&mut connection.strength, STRENGTHS, 1.0);

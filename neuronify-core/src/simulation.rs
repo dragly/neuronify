@@ -2,6 +2,7 @@ pub mod engine;
 pub mod firing_rate;
 pub mod mammal;
 pub mod model;
+pub mod script;
 pub mod spatial;
 pub mod stimulation;
 
@@ -29,7 +30,7 @@ pub fn step_simulation(
     engine.touch(world, touched(world, touch));
     let duration = steps as f64 * DT;
     crate::stimuli::advance(world, engine, *time, duration);
-    engine.run(steps);
+    script::run(world, engine, steps);
     *time = engine.time();
     engine.reflect(world);
     update_firing_rates(world, engine.spikes(), duration, *time);

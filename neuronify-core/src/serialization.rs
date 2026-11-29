@@ -75,6 +75,7 @@ mod v17;
 mod v18;
 mod v19;
 mod v2;
+mod v20;
 mod v3;
 mod v4;
 mod v5;
@@ -84,7 +85,7 @@ mod v8;
 mod v9;
 
 /// The world version that `save` writes.
-pub const WORLD_VERSION: u32 = 19;
+pub const WORLD_VERSION: u32 = 20;
 
 pub const CONTAINER_VERSION: u32 = 19;
 
@@ -119,6 +120,7 @@ const UPGRADES: [Upgrade; WORLD_VERSION as usize - 1] = [
     v17::upgrade_from_v16,
     v18::upgrade_from_v17,
     v19::upgrade_from_v18,
+    v20::upgrade_from_v19,
 ];
 
 pub struct SavedWorld {
@@ -347,6 +349,11 @@ fn read_world(version: u32, body: &[u8]) -> Result<SavedWorld, String> {
         19 => {
             let (time, body) = split_f64(body, "simulation time")?;
             let (speed, body) = split_f64(body, "simulation speed")?;
+            (v19::deserialize(body)?, time, speed)
+        }
+        20 => {
+            let (time, body) = split_f64(body, "simulation time")?;
+            let (speed, body) = split_f64(body, "simulation speed")?;
             (current::deserialize(body)?, time, speed)
         }
         0 => return Err("The simulation in the save file has version 0".to_owned()),
@@ -439,6 +446,7 @@ mod tests {
     use crate::note::Annotation;
     use crate::note::Link;
     use crate::note::NoteSize;
+    use crate::simulation::script::Script;
     use crate::stimuli::poisson_generator::PoissonGenerator;
     use crate::stimuli::regular_spike_generator::RegularSpikeGenerator;
     use crate::stimuli::touch_sensor::TouchSensor;
@@ -452,6 +460,7 @@ mod tests {
     const LEAKY_NFY: &str = include_str!("legacy/fixtures/leaky.nfy");
     const FIXTURE_TIME: Milliseconds = Milliseconds(2500.0);
     const FIXTURE_SPEED: f64 = 0.5;
+    const FIXTURE_PRESSES: [Milliseconds; 2] = [Milliseconds(120.0), Milliseconds(2600.0)];
     const FIXTURE_SOMA: CompartmentSoma = CompartmentSoma {
         threshold: Millivolts(-25.0),
     };
@@ -1170,7 +1179,10 @@ mod tests {
     #[test]
     fn loads_version_19() {
         let saved = load(include_bytes!("serialization/fixtures/v19.neuronify")).unwrap();
-        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        assert_eq!(
+            composition(&saved.world),
+            composition(&fixture_world_of_version_19())
+        );
         assert_eq!(ConnectionView::of(&saved.world), ConnectionView::Rings);
         assert_eq!(
             ConnectionDirection::of(&saved.world),
@@ -1178,6 +1190,20 @@ mod tests {
         );
         assert_eq!(saved.time, FIXTURE_TIME);
         assert_eq!(saved.speed, FIXTURE_SPEED);
+    }
+
+    #[test]
+    fn loads_version_20() {
+        let saved = load(include_bytes!("serialization/fixtures/v20.neuronify")).unwrap();
+        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        let scripts: Vec<Script> = saved.world.query::<&Script>().iter().cloned().collect();
+        assert_eq!(
+            scripts,
+            [Script {
+                presses: FIXTURE_PRESSES.to_vec()
+            }]
+        );
+        assert_eq!(saved.time, FIXTURE_TIME);
     }
 
     #[test]
@@ -1452,7 +1478,7 @@ mod tests {
         let body = world_of(&parts).unwrap().bytes;
         let (_, body) = split_f64(body, "simulation time").unwrap();
         let (_, body) = split_f64(body, "simulation speed").unwrap();
-        v19::deserialize(body).unwrap()
+        v20::deserialize(body).unwrap()
     }
 
     #[test]
@@ -1567,6 +1593,25 @@ mod tests {
     }
 
     fn fixture_world() -> World {
+        let mut world = fixture_world_of_version_19();
+        let sensor = world
+            .query::<(Entity, &TouchSensor)>()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        world
+            .insert_one(
+                sensor,
+                Script {
+                    presses: FIXTURE_PRESSES.to_vec(),
+                },
+            )
+            .unwrap();
+        world
+    }
+
+    fn fixture_world_of_version_19() -> World {
         let mut world = fixture_world_of_version_18();
         ConnectionView::Rings.set_in(&mut world);
         ConnectionDirection::Outputs.set_in(&mut world);

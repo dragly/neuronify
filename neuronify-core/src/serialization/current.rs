@@ -1,7 +1,7 @@
 use hecs::{Component, Entity, EntityBuilder, EntityRef, NoSuchEntity, World};
 use neuronify_engine::{ChannelId, Density};
 
-use super::v19 as copies;
+use super::v20 as copies;
 use crate::components::*;
 use crate::measurement::firing_rate::{RatePlot, RateSeries};
 use crate::measurement::frame::RowOrder;
@@ -12,6 +12,7 @@ use crate::measurement::voltmeter::{
 };
 use crate::measurement::SpikeTrain;
 use crate::note::{Annotation, Link, NoteSize};
+use crate::simulation::script::Script;
 use crate::stimuli::alternating_current::AlternatingCurrent;
 use crate::stimuli::poisson_generator::PoissonGenerator;
 use crate::stimuli::receptive_field::{ReceptiveField, ReceptiveFieldCell};
@@ -77,6 +78,7 @@ schema!(
     ConnectionMode,
     ReceptiveFieldCell,
     ConnectionDirection,
+    Script,
 );
 
 pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
@@ -159,6 +161,7 @@ pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
                 ComponentId::ConnectionDirection => {
                     convert::<copies::ConnectionDirection, ConnectionDirection>
                 }
+                ComponentId::Script => convert::<copies::Script, Script>,
             };
             convert(&entity, &mut components);
         }
@@ -261,6 +264,7 @@ same_fields! {
     Selected {}
     PendingEvents { adaptation, burst, fire }
     CompartmentSoma { threshold }
+    Script { presses }
 }
 
 same_variants! {
