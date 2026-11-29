@@ -60,13 +60,13 @@ impl Landings {
             return None;
         }
         let landing = self.0.entry(synapse).or_default();
-        landing.opened = landing
+        let landed = landing
             .pending
             .iter()
             .copied()
             .filter(|opening| !pending.contains(opening))
-            .chain(landing.opened)
             .reduce(Milliseconds::max);
+        landing.opened = landed.or(landing.opened);
         landing.pending.clear();
         landing.pending.extend_from_slice(pending);
         landing.opened
@@ -512,10 +512,15 @@ mod tests {
     }
 
     fn two_puffs() -> Vec<Frame> {
+        two_puffs_remembering(Landings::default()).0
+    }
+
+    fn two_puffs_remembering(landings: Landings) -> (Vec<Frame>, Landings) {
         let (mut world, source, target) = synapse_from(Element::ExcitatoryNeuron);
         let center = world.get::<&Position>(target).unwrap().position;
         let mut firing = fire(&mut world, source);
-        (0..1000)
+        firing.landings = landings;
+        let frames = (0..1000)
             .map(|step| {
                 if step == 250 {
                     firing.engine.fire(&world, source);
@@ -530,7 +535,8 @@ mod tests {
                         .collect(),
                 }
             })
-            .collect()
+            .collect();
+        (frames, firing.landings)
     }
 
     fn settled(frames: &[Frame]) -> Vec<&[Frame]> {
@@ -560,10 +566,8 @@ mod tests {
             .all(|spot| first.iter().all(|other| spot.distance(*other) > 0.01)));
     }
 
-    #[test]
-    fn landed_particles_stay_where_they_landed() {
-        let frames = two_puffs();
-        let runs = settled(&frames);
+    fn assert_landed_particles_stay(frames: &[Frame]) {
+        let runs = settled(frames);
         for run in &runs {
             assert!(run
                 .iter()
@@ -575,6 +579,17 @@ mod tests {
             .iter()
             .flat_map(|frame| &frame.spots)
             .all(|spot| landed.iter().any(|other| spot.distance(*other) < 1e-5)));
+    }
+
+    #[test]
+    fn landed_particles_stay_where_they_landed() {
+        assert_landed_particles_stay(&two_puffs());
+    }
+
+    #[test]
+    fn landed_particles_stay_where_they_landed_in_a_simulation_opened_again() {
+        let (_, landings) = two_puffs_remembering(Landings::default());
+        assert_landed_particles_stay(&two_puffs_remembering(landings).0);
     }
 
     #[test]
