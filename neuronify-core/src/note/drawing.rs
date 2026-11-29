@@ -9,7 +9,7 @@ use visula::{
 
 use crate::components::Position;
 use crate::note::{Annotation, Link, NoteSize};
-use crate::rendering::colors::srgb;
+use crate::rendering::colors::{srgb, Theme};
 
 /// DejaVu Sans 2.37, cut down to Latin, Greek, punctuation, super- and subscripts,
 /// arrows and math operators with
@@ -25,12 +25,17 @@ pub const NOTE_TEXT_Y: f32 = 0.02;
 
 const PREPARED_CHARACTERS: RangeInclusive<char> = ' '..='~';
 const PREPARED_GLYPHS_PER_FRAME: usize = 2;
-const NOTE_BACKGROUND: Vec4 = Vec4::new(0.95, 0.95, 0.85, 1.0);
-const NOTE_TEXT: Vec4 = Vec4::new(0.1, 0.1, 0.15, 1.0);
-const LINK_TEXT: Vec4 = Vec4::ONE;
 
-fn link_background() -> Vec4 {
-    srgb(30, 102, 245).extend(1.0)
+fn colors(theme: Theme, link: bool) -> [Vec4; 2] {
+    match (theme, link) {
+        (Theme::Dark, false) => [srgb(30, 30, 46), srgb(205, 214, 244)].map(|c| c.extend(1.0)),
+        (Theme::Dark, true) => [srgb(137, 180, 250), srgb(17, 17, 27)].map(|c| c.extend(1.0)),
+        (Theme::Light, false) => [
+            Vec4::new(0.95, 0.95, 0.85, 1.0),
+            Vec4::new(0.1, 0.1, 0.15, 1.0),
+        ],
+        (Theme::Light, true) => [srgb(30, 102, 245).extend(1.0), Vec4::ONE],
+    }
 }
 
 /// The geometry of one note around its own center, rebuilt only when its text or size changes.
@@ -50,10 +55,19 @@ struct Layer {
 }
 
 impl Layer {
+    fn both(
+        application: &visula::Application,
+        theme: Theme,
+    ) -> Result<[Layer; 2], visula_core::ShaderError> {
+        Ok([
+            Layer::new(application, colors(theme, false))?,
+            Layer::new(application, colors(theme, true))?,
+        ])
+    }
+
     fn new(
         application: &visula::Application,
-        background: Vec4,
-        text: Vec4,
+        [background, text]: [Vec4; 2],
     ) -> Result<Layer, visula_core::ShaderError> {
         Ok(Layer {
             backgrounds: Polygons::new(
@@ -108,8 +122,8 @@ impl Layer {
 /// with a pipeline for the backgrounds and one for the text of each.
 /// Moving a note only uploads new vertices.
 pub struct NoteRenderer {
-    notes_layer: Layer,
-    links_layer: Layer,
+    theme: Theme,
+    layers: [Layer; 2],
     atlas: GlyphAtlas,
     unprepared: RangeInclusive<char>,
     notes: HashMap<Entity, NoteGeometry>,
@@ -117,10 +131,13 @@ pub struct NoteRenderer {
 }
 
 impl NoteRenderer {
-    pub fn new(application: &visula::Application) -> Result<Self, visula::error::Error> {
+    pub fn new(
+        application: &visula::Application,
+        theme: Theme,
+    ) -> Result<Self, visula::error::Error> {
         Ok(Self {
-            notes_layer: Layer::new(application, NOTE_BACKGROUND, NOTE_TEXT)?,
-            links_layer: Layer::new(application, link_background(), LINK_TEXT)?,
+            theme,
+            layers: Layer::both(application, theme)?,
             atlas: GlyphAtlas::new(NOTE_FONT_DATA)?,
             unprepared: PREPARED_CHARACTERS,
             notes: HashMap::new(),
@@ -128,7 +145,15 @@ impl NoteRenderer {
         })
     }
 
-    pub fn update(&mut self, application: &visula::Application, world: &hecs::World) {
+    pub fn update(&mut self, application: &visula::Application, world: &hecs::World, theme: Theme) {
+        if theme != self.theme {
+            match Layer::both(application, theme) {
+                Ok(layers) => self.layers = layers,
+                Err(error) => log::error!("Kept the note colours of the last theme: {error}"),
+            }
+            self.theme = theme;
+            self.uploaded.clear();
+        }
         prepare_glyphs(&mut self.atlas, &mut self.unprepared);
         let mut changed = false;
         let mut placed = Vec::new();
@@ -159,15 +184,16 @@ impl NoteRenderer {
         if !changed && placed == self.uploaded {
             return;
         }
-        let [notes, links] = layout(&self.notes, &placed);
-        self.notes_layer.upload(application, &self.atlas, &notes);
-        self.links_layer.upload(application, &self.atlas, &links);
+        for (layer, geometry) in self.layers.iter_mut().zip(layout(&self.notes, &placed)) {
+            layer.upload(application, &self.atlas, &geometry);
+        }
         self.uploaded = placed;
     }
 
     pub fn render(&self, data: &mut visula::RenderData) {
-        self.notes_layer.render(data);
-        self.links_layer.render(data);
+        for layer in &self.layers {
+            layer.render(data);
+        }
     }
 }
 
@@ -594,6 +620,20 @@ mod tests {
                 let expected = first.texel[axis] + t * (opposite.texel[axis] - first.texel[axis]);
                 assert!((vertex.texel[axis] - expected).abs() < 1e-3);
             }
+        }
+    }
+
+    #[test]
+    fn dark_notes_have_bright_text_and_every_note_and_link_reads_clearly() {
+        let luminance = |color: Vec4| color.truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        for theme in [Theme::Dark, Theme::Light] {
+            for link in [false, true] {
+                let [background, text] = colors(theme, link).map(luminance);
+                let (bright, dark) = (background.max(text), background.min(text));
+                assert!((bright + 0.05) / (dark + 0.05) > 4.5, "{theme:?} {link}");
+            }
+            let [background, text] = colors(theme, false).map(luminance);
+            assert_eq!(text > background, theme == Theme::Dark);
         }
     }
 
