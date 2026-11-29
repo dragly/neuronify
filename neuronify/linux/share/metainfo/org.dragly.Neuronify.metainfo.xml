@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.dragly.Neuronify</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Neuronify</name>
+  <summary>Educational neural network app</summary>
+  <description>
+    <p>Neuronify is an educational neural network app. It gives a low entry point to simulation-based neuroscience. Without prior computational experience, Neuronify makes it possible to work on neural simulations.</p>
+  </description>
+  <developer id="org.dragly">
+    <name>Dragly</name>
+  </developer>
+  <launchable type="desktop-id">org.dragly.Neuronify.desktop</launchable>
+  <url type="homepage">https://dragly.org/neuronify/</url>
+  <url type="bugtracker">https://github.com/dragly/neuronify/issues</url>
+  <url type="vcs-browser">https://github.com/dragly/neuronify</url>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/dragly/neuronify/v2.0.0/neuronify/linux/screenshots/landing.png</image>
+      <caption>Simulations of neurons and small circuits</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dragly/neuronify/v2.0.0/neuronify/linux/screenshots/half-center-oscillator.png</image>
+      <caption>Half-center oscillator</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dragly/neuronify/v2.0.0/neuronify/linux/screenshots/ring-attractor.png</image>
+      <caption>Ring attractor</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dragly/neuronify/v2.0.0/neuronify/linux/screenshots/dendrites.png</image>
+      <caption>Dendrites</caption>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#adcbf0</color>
+    <color type="primary" scheme_preference="dark">#0a2457</color>
+  </branding>
+  <releases>
+    <release version="2.0.0" date="2026-11-28"/>
+  </releases>
+</component>
