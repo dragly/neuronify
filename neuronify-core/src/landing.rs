@@ -18,6 +18,7 @@ use hecs::World;
 use crate::components::{Milliseconds, Seconds};
 use crate::examples::{Example, EXAMPLE_CATEGORIES};
 use crate::gui::icons::{paint_icon, Icon};
+use crate::gui::text_field::{show_keyboard_on_tap, Lines};
 use crate::library::{Library, SavedSimulation};
 use crate::links;
 use crate::rendering::Theme;
@@ -682,7 +683,9 @@ impl LandingScreen {
                     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
                     if let Card::Saved(index) = card {
                         response.context_menu(|ui| {
-                            if menu_item(ui, colors.text, "Rename…").clicked() {
+                            let rename = menu_item(ui, colors.text, "Rename…");
+                            show_keyboard_on_tap(&rename, Dialogs::name_field(), Lines::One);
+                            if rename.clicked() {
                                 action = Some(CardAction::Rename(index));
                             }
                             if menu_item(ui, colors.danger, "Delete…").clicked() {

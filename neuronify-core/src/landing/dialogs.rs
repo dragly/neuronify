@@ -42,6 +42,10 @@ impl Dialogs {
         });
     }
 
+    pub fn name_field() -> Id {
+        Id::new("rename name")
+    }
+
     pub fn too_new(&mut self, app: &str) {
         self.too_new = Some(app.to_owned());
     }
@@ -63,7 +67,7 @@ impl Dialogs {
         let Some(renaming) = &mut self.renaming else {
             return;
         };
-        let name_field = Id::new("rename name");
+        let name_field = Self::name_field();
         let description_field = Id::new("rename description");
         let mut confirmed = false;
         let mut cancelled = false;

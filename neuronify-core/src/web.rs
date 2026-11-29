@@ -39,7 +39,6 @@ struct PressedLink {
 struct TouchedField {
     id: egui::Id,
     multiline: bool,
-    size: egui::Vec2,
     context: egui::Context,
     pass: u64,
 }
@@ -48,6 +47,8 @@ struct Keyboard {
     area: HtmlTextAreaElement,
     field: Option<egui::Id>,
     typed: Option<Typed>,
+    size: egui::Vec2,
+    canvas: Option<(HtmlElement, String)>,
 }
 
 #[derive(PartialEq)]
@@ -346,18 +347,20 @@ pub fn take_typed(
     })
 }
 
+pub fn type_on_pointer_up(response: &egui::Response, field: egui::Id, multiline: bool) {
+    if response.is_pointer_button_down_on()
+        && response.contains_pointer()
+        && response.ctx.input(|input| input.any_touches())
+    {
+        touch_field(&response.ctx, field, multiline);
+    }
+}
+
 pub fn follow_text_field(ui: &egui::Ui, output: &TextEditOutput, text: &str, multiline: bool) {
     let response = &output.response;
     let context = ui.ctx();
     if response.is_pointer_button_down_on() && context.input(|input| input.any_touches()) {
-        TOUCHED_FIELD.set(Some(TouchedField {
-            id: response.id,
-            multiline,
-            size: response.rect.size() * context.zoom_factor(),
-            context: context.clone(),
-            pass: context.cumulative_pass_nr(),
-        }));
-        listen_for_field_release();
+        touch_field(context, response.id, multiline);
     }
     let Some(range) = output.cursor_range.filter(|_| response.has_focus()) else {
         return;
@@ -369,6 +372,7 @@ pub fn follow_text_field(ui: &egui::Ui, output: &TextEditOutput, text: &str, mul
         else {
             return false;
         };
+        keyboard.fit(response.rect.size() * context.zoom_factor());
         let [start, end] = range
             .sorted_cursors()
             .map(|cursor| utf16_length(text, cursor.index));
@@ -390,9 +394,13 @@ pub fn follow_text_field(ui: &egui::Ui, output: &TextEditOutput, text: &str, mul
 
 pub fn settle_keyboard(context: &egui::Context) {
     let covered = KEYBOARD.with_borrow_mut(|keyboard| {
-        let Some(keyboard) = keyboard.as_mut().filter(|keyboard| keyboard.focused()) else {
+        let Some(keyboard) = keyboard.as_mut() else {
             return 0.0;
         };
+        if !keyboard.focused() {
+            keyboard.let_canvas_focus();
+            return 0.0;
+        }
         if context.memory(|memory| memory.focused()) != keyboard.field {
             keyboard.release();
             return 0.0;
@@ -429,6 +437,16 @@ fn below_visual_viewport(window: &web_sys::Window) -> f32 {
     };
     let shown = viewport.offset_top() + viewport.height();
     (page.get_bounding_client_rect().bottom() - shown).max(0.0) as f32
+}
+
+fn touch_field(context: &egui::Context, id: egui::Id, multiline: bool) {
+    TOUCHED_FIELD.set(Some(TouchedField {
+        id,
+        multiline,
+        context: context.clone(),
+        pass: context.cumulative_pass_nr(),
+    }));
+    listen_for_field_release();
 }
 
 fn listen_for_field_release() {
@@ -473,29 +491,67 @@ impl Keyboard {
     fn attach() -> Result<Self, JsValue> {
         let document = document()?;
         let area: HtmlTextAreaElement = document.create_element("textarea")?.dyn_into()?;
+        area.set_attribute("style", KEYBOARD_STYLE)?;
         document.body().ok_or("no body")?.append_child(&area)?;
         Ok(Self {
             area,
             field: None,
             typed: None,
+            size: egui::Vec2::ZERO,
+            canvas: None,
         })
     }
 
     fn focus(&mut self, field: &TouchedField) -> Result<(), JsValue> {
-        let size = field.size;
-        self.area.set_attribute(
-            "style",
-            &format!(
-                "{KEYBOARD_STYLE} width: {}px; height: {}px;",
-                size.x, size.y
-            ),
-        )?;
         let enter = if field.multiline { "enter" } else { "done" };
         self.area.set_attribute("enterkeyhint", enter)?;
         self.area.set_value("");
         self.field = Some(field.id);
         self.typed = None;
+        self.keep_canvas_unfocused();
         self.area.focus()
+    }
+
+    fn keep_canvas_unfocused(&mut self) {
+        if self.canvas.is_some() {
+            return;
+        }
+        let active = document()
+            .ok()
+            .and_then(|document| document.active_element())
+            .and_then(|element| element.dyn_into::<HtmlElement>().ok());
+        let Some(canvas) = active.filter(|element| element.tag_name() == "CANVAS") else {
+            return;
+        };
+        let Some(tabindex) = canvas.get_attribute("tabindex") else {
+            return;
+        };
+        match canvas.remove_attribute("tabindex") {
+            Ok(()) => self.canvas = Some((canvas, tabindex)),
+            Err(error) => log::error!("Could not keep the canvas from taking focus: {error:?}"),
+        }
+    }
+
+    fn let_canvas_focus(&mut self) -> Option<HtmlElement> {
+        let (canvas, tabindex) = self.canvas.take()?;
+        if let Err(error) = canvas.set_attribute("tabindex", &tabindex) {
+            log::error!("Could not let the canvas take focus again: {error:?}");
+        }
+        Some(canvas)
+    }
+
+    fn fit(&mut self, size: egui::Vec2) {
+        if size == self.size {
+            return;
+        }
+        let style = format!(
+            "{KEYBOARD_STYLE} width: {}px; height: {}px;",
+            size.x, size.y
+        );
+        match self.area.set_attribute("style", &style) {
+            Ok(()) => self.size = size,
+            Err(error) => log::error!("Could not size the text area: {error:?}"),
+        }
     }
 
     fn focused(&self) -> bool {
@@ -536,6 +592,11 @@ impl Keyboard {
         self.typed = None;
         if let Err(error) = self.area.blur() {
             log::error!("Could not hide the keyboard: {error:?}");
+        }
+        if let Some(canvas) = self.let_canvas_focus() {
+            if let Err(error) = canvas.focus() {
+                log::error!("Could not focus the canvas: {error:?}");
+            }
         }
     }
 }
