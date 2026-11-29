@@ -9,7 +9,6 @@ use neuronify_engine::units::{
 };
 use serde::{Deserialize, Serialize};
 
-#[cfg(test)]
 schema!(
     Position,
     LeakyNeuron,

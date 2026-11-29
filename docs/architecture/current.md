@@ -171,6 +171,15 @@ flowchart TB
 - Synapses: exact decay factors.
 - Spikes: timed within the step, then queued until their delay has passed.
 
+A `Script` on an element lists times to press it (`simulation/script.rs`).
+`step_simulation` cuts its steps where a press is due
+and presses the element like the Stimulate tool does (`Engine::fire`) before the next step.
+A press at time t falls on the first step that starts at or after t,
+counted from the absolute simulation time,
+so it lands on the same step however a frame splits its steps,
+and a run rebuilt from the start presses again at the same steps.
+Presses before the current time are left alone.
+
 Spikes leave the engine as `Spike` events for the firing-rate halos (τ = 50 ms),
 spike detectors, rate plots and loudspeakers.
 Voltmeters read probes that sample every fourth step.
@@ -335,7 +344,7 @@ Older versions read into their own copies of the components,
 or another version's copy where the fields are the same,
 and their upgrades spell out the values they fill in instead of calling app code,
 so a change elsewhere cannot change how an old file loads.
-The upgrades end in the newest version's copies in `serialization/v19.rs`,
+The upgrades end in the newest version's copies in `serialization/v20.rs`,
 which `current::from_copies` turns into the app's components, with one arm for each.
 A test saves every component and reads it back through those copies,
 so it fails when an app component stops saving in the newest format:
@@ -360,6 +369,7 @@ so it fails when an app component stops saving in the newest format:
 | 17 | Adds `CompartmentSoma`, given on upgrade to neurons that have dendrites. |
 | 18 | Adds `ConnectionMode`, the stroke chosen for the simulation. |
 | 19 | Splits each visual input into a picture (`VisualInput`) and a receptive field (`ReceptiveFieldCell`) wired to it, and adds `ConnectionDirection`, which connections a selected neuron's rings show. |
+| 20 | Adds `Script`, the times at which an element gets pressed. |
 
 ## How the camera works
 
