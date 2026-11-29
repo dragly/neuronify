@@ -1,0 +1,86 @@
+name: neuronify
+adopt-info: neuronify
+license: GPL-3.0-only
+icon: neuronify/linux/share/icons/hicolor/256x256/apps/org.dragly.Neuronify.png
+website: https://dragly.org/neuronify/
+source-code: https://github.com/dragly/neuronify
+issues: https://github.com/dragly/neuronify/issues
+base: core24
+grade: stable
+confinement: strict
+
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  neuronify:
+    command: bin/neuronify
+    common-id: org.dragly.Neuronify
+    extensions: [gpu]
+    plugs:
+      - desktop
+      - wayland
+      - x11
+      - opengl
+      - audio-playback
+    environment:
+      LD_LIBRARY_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR:$SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/pulseaudio
+      ALSA_CONFIG_DIR: $SNAP/usr/share/alsa
+      ALSA_CONFIG_PATH: $SNAP/usr/share/alsa/alsa.conf:$SNAP/etc/asound.conf
+      ALSA_PLUGIN_DIR: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/alsa-lib
+
+parts:
+  neuronify:
+    plugin: rust
+    source: .
+    rust-path: [neuronify]
+    build-packages:
+      - libasound2-dev
+      - pkg-config
+    stage-packages:
+      - libasound2t64
+      - libasound2-plugins
+      - libxcursor1
+      - libxi6
+      - libxkbcommon-x11-0
+      - libxrandr2
+    prime:
+      - bin/neuronify
+      - etc/asound.conf
+      - usr/share/applications
+      - usr/share/icons
+      - usr/share/metainfo
+      - usr/share/alsa/alsa.conf
+      - usr/share/alsa/cards
+      - usr/share/alsa/ctl
+      - usr/share/alsa/pcm
+      - usr/lib/*/libasound.so.*
+      - usr/lib/*/alsa-lib/libasound_module_pcm_pulse.so
+      - usr/lib/*/alsa-lib/libasound_module_ctl_pulse.so
+      - usr/lib/*/libpulse.so.*
+      - usr/lib/*/pulseaudio
+      - usr/lib/*/libasyncns.so.*
+      - usr/lib/*/libsndfile.so.*
+      - usr/lib/*/libFLAC.so.*
+      - usr/lib/*/libmp3lame.so.*
+      - usr/lib/*/libmpg123.so.*
+      - usr/lib/*/libogg.so.*
+      - usr/lib/*/libopus.so.*
+      - usr/lib/*/libvorbis.so.*
+      - usr/lib/*/libvorbisenc.so.*
+      - usr/lib/*/libXcursor.so.*
+      - usr/lib/*/libXi.so.*
+      - usr/lib/*/libXrandr.so.*
+      - usr/lib/*/libXrender.so.*
+      - usr/lib/*/libxcb-xkb.so.*
+      - usr/lib/*/libxkbcommon-x11.so.*
+    parse-info: [usr/share/metainfo/org.dragly.Neuronify.metainfo.xml]
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' neuronify/Cargo.toml)"
+    override-build: |
+      craftctl default
+      cp -r neuronify/linux/share "$CRAFT_PART_INSTALL/usr/"
+      mkdir -p "$CRAFT_PART_INSTALL/etc"
+      printf 'pcm.!default {\n  type pulse\n}\nctl.!default {\n  type pulse\n}\n' > "$CRAFT_PART_INSTALL/etc/asound.conf"
