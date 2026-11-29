@@ -23,6 +23,7 @@ const WIDEST_LANDING_ANGLE: f32 = 1.2;
 const FASTEST_CROSSING: f32 = 0.45;
 const HALO_PER_PARTICLE_RADIUS: f32 = 4.0;
 const GOLDEN_FRACTION: f32 = 0.618_034;
+const SPOTS_PER_PARTICLE: usize = 2;
 
 pub fn crossing_time(synapse: &CurrentSynapse) -> Milliseconds {
     synapse.delay.clamp(Milliseconds::ZERO, ENDING_DELAY)
@@ -134,16 +135,17 @@ fn puff(cleft: &Cleft, count: usize, seed: u64) -> Vec<Particle> {
     let depth = if cleft.rounded { 1.0 } else { 0.0 };
     let mut random = StdRng::seed_from_u64(seed);
     let turn: f32 = random.gen();
-    let mut arrivals: Vec<usize> = (0..count).collect();
-    arrivals.shuffle(&mut random);
-    arrivals
-        .into_iter()
+    let mut spots: Vec<usize> = (0..SPOTS_PER_PARTICLE * count).collect();
+    let spread = spots.len() as f32;
+    let (chosen, _) = spots.partial_shuffle(&mut random, count);
+    chosen
+        .iter()
         .enumerate()
-        .map(|(index, arrival)| {
-            let order = index as f32;
+        .map(|(arrival, &spot)| {
+            let order = spot as f32;
             let around = TAU * (turn + order * GOLDEN_FRACTION).fract();
             let outwards = side * around.cos() + up * around.sin();
-            let share = ((order + random.gen::<f32>()) / count as f32).sqrt();
+            let share = ((order + 0.5) / spread).sqrt();
             let leaving_angle = WIDEST_LEAVING_ANGLE * share;
             let landing_angle = WIDEST_LANDING_ANGLE * share;
             Particle {
@@ -601,6 +603,21 @@ mod tests {
     fn landed_particles_stay_where_they_landed_in_a_simulation_opened_again() {
         let (_, landings) = two_puffs_remembering(Landings::default());
         assert_landed_particles_stay(&two_puffs_remembering(landings).0);
+    }
+
+    #[test]
+    fn puffs_differ_in_how_many_particles_land_near_the_middle() {
+        let cleft = cleft();
+        let middle = WIDEST_LANDING_ANGLE * std::f32::consts::FRAC_1_SQRT_2;
+        let counts: std::collections::BTreeSet<usize> = (0..100)
+            .map(|seed| {
+                puff(&cleft, PARTICLES, seed)
+                    .iter()
+                    .filter(|particle| particle.landing.angle_between(cleft.contact) < middle)
+                    .count()
+            })
+            .collect();
+        assert!(counts.len() >= 3, "{counts:?}");
     }
 
     #[test]
