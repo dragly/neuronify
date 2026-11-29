@@ -245,7 +245,7 @@ impl SceneRenderer {
             connection_lines,
             connection_spheres,
             connection_buffer,
-            notes: NoteRenderer::new(application)?,
+            notes: NoteRenderer::new(application, theme)?,
             labels: LabelRenderer::new(application, theme)?,
             gauges: GaugeRenderer::new(application)?,
         })
@@ -371,7 +371,7 @@ impl SceneRenderer {
         halos.append(&mut scene.transmitter);
         self.halo_buffer
             .update(&application.device, &application.queue, &halos);
-        self.notes.update(application, world);
+        self.notes.update(application, world, theme);
         let drawn = Drawn {
             radii: &radii,
             paths: &paths,
