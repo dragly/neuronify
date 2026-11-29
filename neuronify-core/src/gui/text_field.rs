@@ -1,4 +1,4 @@
-use egui::{Id, TextEdit, Ui};
+use egui::{Id, Response, TextEdit, Ui};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Lines {
@@ -26,6 +26,14 @@ pub fn text_field(
     crate::web::follow_text_field(ui, &output, text, lines == Lines::Many);
     typed || output.response.changed()
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn show_keyboard_on_tap(response: &Response, field: Id, lines: Lines) {
+    crate::web::type_on_pointer_up(response, field, lines == Lines::Many);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn show_keyboard_on_tap(_response: &Response, _field: Id, _lines: Lines) {}
 
 #[cfg(target_arch = "wasm32")]
 pub use crate::web::covered_by_keyboard;
