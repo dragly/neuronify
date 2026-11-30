@@ -21,25 +21,29 @@ struct Deleting {
     name: String,
 }
 
+enum Dialog {
+    Rename(Renaming),
+    Delete(Deleting),
+    TooNew(String),
+}
+
 #[derive(Default)]
 pub struct Dialogs {
-    renaming: Option<Renaming>,
-    deleting: Option<Deleting>,
-    too_new: Option<String>,
+    open: Option<Dialog>,
 }
 
 impl Dialogs {
     pub fn is_open(&self) -> bool {
-        self.renaming.is_some() || self.deleting.is_some() || self.too_new.is_some()
+        self.open.is_some()
     }
 
     pub fn rename(&mut self, id: &str, name: &str, description: &str) {
-        self.renaming = Some(Renaming {
+        self.open = Some(Dialog::Rename(Renaming {
             id: id.to_owned(),
             name: name.to_owned(),
             description: description.to_owned(),
             focused: false,
-        });
+        }));
     }
 
     pub fn name_field() -> Id {
@@ -47,26 +51,34 @@ impl Dialogs {
     }
 
     pub fn too_new(&mut self, app: &str) {
-        self.too_new = Some(app.to_owned());
+        self.open = Some(Dialog::TooNew(app.to_owned()));
     }
 
     pub fn delete(&mut self, id: &str, name: &str) {
-        self.deleting = Some(Deleting {
+        self.open = Some(Dialog::Delete(Deleting {
             id: id.to_owned(),
             name: name.to_owned(),
-        });
+        }));
     }
 
     pub fn show(&mut self, context: &Context, colors: &Colors, library: &mut Library) {
-        self.show_rename(context, colors, library);
-        self.show_delete(context, colors, library);
-        self.show_too_new(context, colors);
+        let closed = match &mut self.open {
+            None => false,
+            Some(Dialog::Rename(renaming)) => Self::show_rename(renaming, context, colors, library),
+            Some(Dialog::Delete(deleting)) => Self::show_delete(deleting, context, colors, library),
+            Some(Dialog::TooNew(app)) => Self::show_too_new(app, context, colors),
+        };
+        if closed {
+            self.open = None;
+        }
     }
 
-    fn show_rename(&mut self, context: &Context, colors: &Colors, library: &mut Library) {
-        let Some(renaming) = &mut self.renaming else {
-            return;
-        };
+    fn show_rename(
+        renaming: &mut Renaming,
+        context: &Context,
+        colors: &Colors,
+        library: &mut Library,
+    ) -> bool {
         let name_field = Self::name_field();
         let description_field = Id::new("rename description");
         let mut confirmed = false;
@@ -108,15 +120,10 @@ impl Dialogs {
         if confirmed {
             library.edit_details(&renaming.id, &renaming.name, &renaming.description);
         }
-        if confirmed || cancelled || modal.should_close() {
-            self.renaming = None;
-        }
+        confirmed || cancelled || modal.should_close()
     }
 
-    fn show_too_new(&mut self, context: &Context, colors: &Colors) {
-        let Some(app) = &self.too_new else {
-            return;
-        };
+    fn show_too_new(app: &str, context: &Context, colors: &Colors) -> bool {
         let mut closed = false;
         let modal = dialog(context, "too new", colors, |ui| {
             title(ui, colors, &needs_newer_neuronify(app));
@@ -130,15 +137,15 @@ impl Dialogs {
                 closed = button(ui, "OK", colors.background, colors.accent);
             });
         });
-        if closed || modal.should_close() {
-            self.too_new = None;
-        }
+        closed || modal.should_close()
     }
 
-    fn show_delete(&mut self, context: &Context, colors: &Colors, library: &mut Library) {
-        let Some(deleting) = &self.deleting else {
-            return;
-        };
+    fn show_delete(
+        deleting: &Deleting,
+        context: &Context,
+        colors: &Colors,
+        library: &mut Library,
+    ) -> bool {
         let mut confirmed = false;
         let mut cancelled = false;
         let modal = dialog(context, "delete", colors, |ui| {
@@ -157,9 +164,7 @@ impl Dialogs {
         if confirmed {
             library.delete(&deleting.id);
         }
-        if confirmed || cancelled || modal.should_close() {
-            self.deleting = None;
-        }
+        confirmed || cancelled || modal.should_close()
     }
 }
 
