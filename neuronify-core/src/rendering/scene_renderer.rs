@@ -288,7 +288,7 @@ impl SceneRenderer {
 
         let palette = theme.palette();
         let radii = compartment_radii(world);
-        let paths = shown_paths(world, &radii, &palette);
+        let paths = shown_paths(world, &radii, &palette, time);
         let landing_somas: Vec<Entity> = marks
             .landing_ghosts
             .iter()
@@ -303,13 +303,19 @@ impl SceneRenderer {
             &mut self.landings,
             &landing_somas,
         );
-        scene.extend(collect_tip(world, &palette, marks.selection, marks.pulled));
+        scene.extend(collect_tip(
+            world,
+            &palette,
+            time,
+            marks.selection,
+            marks.pulled,
+        ));
         if let Some((from, points)) = marks.dangling {
-            scene.extend(collect_dangling(world, &palette, from, points));
+            scene.extend(collect_dangling(world, &palette, time, from, points));
         }
         let axon = match (marks.bead, marks.ending) {
-            (Some(bead), _) => bead_ending(world, &bead, &palette),
-            (None, Some((from, to))) => growing_ending(world, from, to, &palette),
+            (Some(bead), _) => bead_ending(world, &bead, &palette, time),
+            (None, Some((from, to))) => growing_ending(world, from, to, &palette, time),
             (None, None) => marks
                 .axon
                 .and_then(|(from, start, end)| growing_axon(world, from, start, end, &palette)),

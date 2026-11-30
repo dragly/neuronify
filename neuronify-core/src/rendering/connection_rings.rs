@@ -13,7 +13,7 @@ use crate::rendering::gpu_types::{CylinderData, TorusData};
 use crate::rendering::scene::Scene;
 use crate::rendering::selection::element_radius;
 use crate::rendering::shapes::glyph_color;
-use crate::stimuli::{CurrentClamp, GeneratorDynamics};
+use crate::stimuli::{current_at, GeneratorDynamics};
 
 const GAP: f32 = 0.3 * NODE_RADIUS;
 const SELECTED_THICKNESS: f32 = 0.07 * NODE_RADIUS;
@@ -43,7 +43,7 @@ struct Ring {
     color: Vec3,
 }
 
-pub fn collect_connection_rings(world: &World, palette: &Palette) -> Scene {
+pub fn collect_connection_rings(world: &World, palette: &Palette, time: Milliseconds) -> Scene {
     let mut scene = Scene::default();
     if ConnectionView::of(world) != ConnectionView::Rings {
         return scene;
@@ -69,7 +69,7 @@ pub fn collect_connection_rings(world: &World, palette: &Palette) -> Scene {
             ));
         }
     }
-    for (neighbour, rings) in neighbour_rings(world, selected, palette) {
+    for (neighbour, rings) in neighbour_rings(world, selected, palette, time) {
         let Ok(center) = world.get::<&Position>(neighbour).map(|p| p.position) else {
             continue;
         };
@@ -114,10 +114,15 @@ pub fn ring_edges(world: &World) -> BTreeMap<Entity, f32> {
         return BTreeMap::new();
     };
     let radii = compartment_radii(world);
-    neighbour_rings(world, selected, &Theme::default().palette())
-        .into_iter()
-        .map(|(neighbour, rings)| (neighbour, ring_radii(world, neighbour, &rings, &radii).1))
-        .collect()
+    neighbour_rings(
+        world,
+        selected,
+        &Theme::default().palette(),
+        Milliseconds::ZERO,
+    )
+    .into_iter()
+    .map(|(neighbour, rings)| (neighbour, ring_radii(world, neighbour, &rings, &radii).1))
+    .collect()
 }
 
 fn ring_radii(
@@ -139,6 +144,7 @@ fn neighbour_rings(
     world: &World,
     selected: Entity,
     palette: &Palette,
+    time: Milliseconds,
 ) -> BTreeMap<Entity, Vec<(Ring, Vec<Flow>)>> {
     let mut neighbours: BTreeMap<Entity, [Option<Ring>; 2]> = BTreeMap::new();
     for (connection, neighbour) in ringed_connections(world) {
@@ -146,7 +152,7 @@ fn neighbour_rings(
         let ring = Ring {
             thickness: (THINNEST + THICKNESS_PER_STRENGTH * connection.strength as f32)
                 .min(THICKEST),
-            color: sender_color(world, connection.from, palette),
+            color: sender_color(world, connection.from, palette, time),
         };
         let slot = &mut neighbours.entry(neighbour).or_default()[flow];
         if slot.is_none_or(|existing| existing.thickness < ring.thickness) {
@@ -228,13 +234,14 @@ fn badge(scene: &mut Scene, base: Vec3, flows: &[Flow], color: Vec3) {
     }
 }
 
-fn sender_color(world: &World, sender: Entity, palette: &Palette) -> Vec3 {
+fn sender_color(world: &World, sender: Entity, palette: &Palette, time: Milliseconds) -> Vec3 {
+    if let Some(current) = current_at(world, sender, time) {
+        return current_color(current);
+    }
     let Ok(sender) = world.entity(sender) else {
         return palette.neutral;
     };
-    if let Some(clamp) = sender.get::<&CurrentClamp>() {
-        current_color(clamp.current_output)
-    } else if sender.has::<GeneratorDynamics>() {
+    if sender.has::<GeneratorDynamics>() {
         palette.generator(
             sender
                 .get::<&NeuronType>()
@@ -285,7 +292,7 @@ mod tests {
     }
 
     fn rings(world: &World, selected: Entity) -> BTreeMap<Entity, Vec<(Vec3, Vec<Flow>)>> {
-        neighbour_rings(world, selected, &Theme::Dark.palette())
+        neighbour_rings(world, selected, &Theme::Dark.palette(), Milliseconds::ZERO)
             .into_iter()
             .map(|(neighbour, rings)| {
                 (
@@ -312,7 +319,7 @@ mod tests {
         let rings = rings(&world, cell);
         assert_eq!(rings[&excited], [(palette.excitatory, vec![Flow::Into])]);
         assert_eq!(rings[&partner], [(palette.inhibitory, vec![Flow::OutOf])]);
-        let scene = collect_connection_rings(&world, &palette);
+        let scene = collect_connection_rings(&world, &palette, Milliseconds::ZERO);
         assert_eq!(scene.rings.len(), 3);
         let badges = scene
             .cylinders
@@ -329,7 +336,7 @@ mod tests {
     fn the_rings_lie_on_the_floor_and_the_selected_neuron_gets_the_thickest() {
         let Circuit { world, cell, .. } = circuit();
         let palette = Theme::Dark.palette();
-        let scene = collect_connection_rings(&world, &palette);
+        let scene = collect_connection_rings(&world, &palette, Milliseconds::ZERO);
         let height = world.get::<&Position>(cell).unwrap().position.y;
         for ring in &scene.rings {
             assert!((ring.position.y - ring.minor_radius - FLOOR_HEIGHT).abs() < 1e-6);
@@ -350,7 +357,7 @@ mod tests {
             mut world, excited, ..
         } = circuit();
         let badge_up = |world: &World| {
-            collect_connection_rings(world, &Theme::Dark.palette())
+            collect_connection_rings(world, &Theme::Dark.palette(), Milliseconds::ZERO)
                 .cylinders
                 .iter()
                 .find(|cylinder| cylinder.start_radius == BADGE_RADIUS && cylinder.end.z > 3.0)
@@ -377,7 +384,7 @@ mod tests {
             partner,
             ..
         } = circuit();
-        let scene = collect_connection_rings(&world, &Theme::Dark.palette());
+        let scene = collect_connection_rings(&world, &Theme::Dark.palette(), Milliseconds::ZERO);
         let leaning = |neuron: Entity| {
             let center = world.get::<&Position>(neuron).unwrap().position;
             let badge = scene
@@ -466,7 +473,7 @@ mod tests {
         let rings = rings(&world, cell);
         assert!(!rings.contains_key(&detector) && !rings.contains_key(&sensor));
         ConnectionView::All.set_in(&mut world);
-        let scene = collect_connection_rings(&world, &Theme::Dark.palette());
+        let scene = collect_connection_rings(&world, &Theme::Dark.palette(), Milliseconds::ZERO);
         assert!(scene.rings.is_empty() && scene.cylinders.is_empty());
     }
 }

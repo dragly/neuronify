@@ -433,8 +433,9 @@ pub fn growing_ending(
     from: Entity,
     to: Entity,
     palette: &Palette,
+    time: Milliseconds,
 ) -> Option<Scene> {
-    let path = ending_path(world, from, to, palette)?;
+    let path = ending_path(world, from, to, palette, time)?;
     Some(Scene {
         spheres: path_spheres(&path),
         cylinders: path_cylinders(&path),
@@ -442,8 +443,20 @@ pub fn growing_ending(
     })
 }
 
-pub fn bead_ending(world: &hecs::World, bead: &Bead, palette: &Palette) -> Option<Scene> {
-    let path = ending_path_to(world, bead.from, bead.onto, (bead.at, bead.radius), palette)?;
+pub fn bead_ending(
+    world: &hecs::World,
+    bead: &Bead,
+    palette: &Palette,
+    time: Milliseconds,
+) -> Option<Scene> {
+    let path = ending_path_to(
+        world,
+        bead.from,
+        bead.onto,
+        (bead.at, bead.radius),
+        palette,
+        time,
+    )?;
     Some(Scene {
         spheres: path_spheres(&path),
         cylinders: path_cylinders(&path),
@@ -583,7 +596,7 @@ mod tests {
             }
             spawn_cable(&mut world, from, compartment, false);
             let radii = compartment_radii(&world);
-            let paths = connection_paths(&world, &radii, &palette);
+            let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
             let cylinders = collect_cylinders(&world, &radii, &paths, &palette);
             let laid = cylinders
                 .iter()
@@ -627,7 +640,7 @@ mod tests {
         let tip = spawn_compartment(&mut world, tip, NeuronType::Inhibitory);
         spawn_cable(&mut world, tip, soma, true);
         let radii = compartment_radii(&world);
-        let paths = connection_paths(&world, &radii, &palette);
+        let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
         collect_cylinders(&world, &radii, &paths, &palette)
             .into_iter()
             .find(|cylinder| cylinder.start_color == terminal_color())
@@ -694,7 +707,7 @@ mod tests {
     fn drawn(world: &hecs::World) -> Vec<CylinderData> {
         let palette = Theme::Light.palette();
         let radii = compartment_radii(world);
-        let paths = connection_paths(world, &radii, &palette);
+        let paths = connection_paths(world, &radii, &palette, Milliseconds::ZERO);
         collect_cylinders(world, &radii, &paths, &palette)
     }
 
@@ -732,7 +745,7 @@ mod tests {
         assert!(diameter(dendrite[0]) > 2.0 && diameter(dendrite[0]) < 3.5);
         assert!(real[&dendrite[0]] < shown[&dendrite[0]] / 5.0);
         let palette = Theme::Light.palette();
-        let paths = connection_paths(&world, &real, &palette);
+        let paths = connection_paths(&world, &real, &palette, Milliseconds::ZERO);
         let somas: Vec<f32> = collect_spheres(&world, &real, &paths, &palette, &[])
             .into_iter()
             .filter(|sphere| sphere.position == Vec3::ZERO)
@@ -748,7 +761,7 @@ mod tests {
             let mut world = hecs::World::new();
             neuron_with_a_dendrite_and_an_axon(&mut world, neuron_type);
             let radii = compartment_radii(&world);
-            let paths = connection_paths(&world, &radii, &palette);
+            let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
             collect_spheres(&world, &radii, &paths, &palette, &[]).len()
         };
         assert_eq!(
@@ -790,7 +803,7 @@ mod tests {
         spawn_cable(&mut world, second, third, false);
         world.get::<&mut NodeState>(second).unwrap().voltage = Millivolts(30.0);
         let radii = compartment_radii(&world);
-        let paths = connection_paths(&world, &radii, &palette);
+        let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
         let display = NeuronDisplay::default();
         let sheaths: Vec<CylinderData> = collect_cylinders(&world, &radii, &paths, &palette)
             .into_iter()

@@ -1762,6 +1762,7 @@ fn connection_at(world: &World, position: Vec3) -> Option<Entity> {
         world,
         &compartment_radii(world),
         &Theme::default().palette(),
+        Milliseconds::ZERO,
     )
     .into_iter()
     .filter(|(connection, _)| !hidden.contains(connection))
@@ -1865,6 +1866,7 @@ fn connections_near(world: &World, position: Vec3) -> Vec<Entity> {
         world,
         &compartment_radii(world),
         &Theme::default().palette(),
+        Milliseconds::ZERO,
     );
     let hidden = hidden_connections(world);
     world

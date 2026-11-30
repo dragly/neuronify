@@ -1,6 +1,7 @@
 use glam::Vec3;
 use hecs::{Entity, World};
 
+use crate::components::Milliseconds;
 use crate::rendering::colors::Palette;
 use crate::rendering::cylinders::path_cylinders;
 use crate::rendering::paths::{dangling_path, tip_path, ConnectionPath};
@@ -11,18 +12,25 @@ use crate::tips::tip;
 pub fn collect_tip(
     world: &World,
     palette: &Palette,
+    time: Milliseconds,
     selected: Option<Entity>,
     pulled: Option<Entity>,
 ) -> Scene {
     let shown = selected
         .filter(|&selected| Some(selected) != pulled)
         .and_then(|selected| tip(world, selected))
-        .and_then(|tip| tip_path(world, &tip, palette));
+        .and_then(|tip| tip_path(world, &tip, palette, time));
     scene_of(shown)
 }
 
-pub fn collect_dangling(world: &World, palette: &Palette, from: Entity, points: &[Vec3]) -> Scene {
-    scene_of(dangling_path(world, from, points, palette))
+pub fn collect_dangling(
+    world: &World,
+    palette: &Palette,
+    time: Milliseconds,
+    from: Entity,
+    points: &[Vec3],
+) -> Scene {
+    scene_of(dangling_path(world, from, points, palette, time))
 }
 
 fn scene_of(path: Option<ConnectionPath>) -> Scene {
@@ -42,9 +50,15 @@ mod tests {
     use crate::stimuli::Stimulus;
 
     fn spheres(world: &World, selected: Option<Entity>, pulled: Option<Entity>) -> usize {
-        collect_tip(world, &Theme::Light.palette(), selected, pulled)
-            .spheres
-            .len()
+        collect_tip(
+            world,
+            &Theme::Light.palette(),
+            Milliseconds::ZERO,
+            selected,
+            pulled,
+        )
+        .spheres
+        .len()
     }
 
     #[test]
@@ -52,7 +66,13 @@ mod tests {
         use crate::stimuli::receptive_field::RECEPTIVE_FIELD_SIZE;
         let mut world = World::new();
         let field = Stimulus::ReceptiveField.spawn(&mut world, Vec3::ZERO);
-        let scene = collect_tip(&world, &Theme::Dark.palette(), Some(field), None);
+        let scene = collect_tip(
+            &world,
+            &Theme::Dark.palette(),
+            Milliseconds::ZERO,
+            Some(field),
+            None,
+        );
         let inside =
             |point: Vec3| point.x.abs().max(point.z.abs()) < RECEPTIVE_FIELD_SIZE * 0.5 - 1e-4;
         assert!(!scene.cylinders.is_empty());

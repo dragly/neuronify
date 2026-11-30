@@ -8,7 +8,7 @@ use crate::constants::NODE_RADIUS;
 use crate::rendering::colors::current_color;
 use crate::rendering::gpu_types::Sphere;
 use crate::rendering::paths::ConnectionPath;
-use crate::stimuli::{alternating_current, CurrentClamp, Stimulus};
+use crate::stimuli::{alternating_current, current_at, Stimulus};
 
 const PARTICLE_SPACING: f32 = 0.7 * NODE_RADIUS;
 const PARTICLE_RADIUS_PER_PATH_RADIUS: f32 = 1.6;
@@ -23,14 +23,14 @@ pub fn collect_current_flow(
 ) -> Vec<Sphere> {
     let mut particles = Vec::new();
     for (entity, connection) in world.query::<(Entity, &Connection)>().iter() {
-        let Ok(clamp) = world.get::<&CurrentClamp>(connection.from) else {
+        let Some(current) = current_at(world, connection.from, time) else {
             continue;
         };
         let Some(path) = paths.get(&entity) else {
             continue;
         };
-        let charge = shown_charge(world, connection.from, clamp.current_output, time);
-        particles.extend(flow_along(path, clamp.current_output, charge));
+        let charge = shown_charge(world, connection.from, current, time);
+        particles.extend(flow_along(path, current, charge));
     }
     particles
 }
@@ -84,7 +84,9 @@ mod tests {
     use crate::elements::{spawn_synapse, Element};
     use crate::rendering::paths::connection_paths;
     use crate::rendering::Theme;
+    use crate::simulation::{step_simulation, Engine};
     use crate::stimuli::alternating_current::AlternatingCurrent;
+    use crate::stimuli::CurrentClamp;
     use std::collections::HashMap;
 
     const STEP: Milliseconds = Milliseconds(0.1);
@@ -98,7 +100,12 @@ mod tests {
             .current_output = Nanoamperes(current);
         let neuron = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::new(0.0, 0.0, 10.0));
         spawn_synapse(&mut world, source, neuron);
-        let paths = connection_paths(&world, &HashMap::new(), &Theme::Dark.palette());
+        let paths = connection_paths(
+            &world,
+            &HashMap::new(),
+            &Theme::Dark.palette(),
+            Milliseconds::ZERO,
+        );
         (world, paths)
     }
 
@@ -155,5 +162,24 @@ mod tests {
             previous = shown;
         }
         assert!(went_back);
+    }
+
+    #[test]
+    fn an_alternating_source_lights_its_connection_while_the_simulation_runs() {
+        let mut world = hecs::World::new();
+        let source = Stimulus::AlternatingCurrentSource.spawn(&mut world, Vec3::ZERO);
+        let neuron = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::new(0.0, 0.0, 10.0));
+        let synapse = spawn_synapse(&mut world, source, neuron);
+        let period = AlternatingCurrent::default().frequency.period();
+        let (mut engine, mut time) = (Engine::default(), Milliseconds::ZERO);
+        while time < 0.25 * period {
+            step_simulation(&mut world, &mut engine, &mut time, 20, None);
+        }
+        let paths = connection_paths(&world, &HashMap::new(), &Theme::Dark.palette(), time);
+        assert_ne!(
+            paths[&synapse].start_color,
+            current_color(Nanoamperes::ZERO)
+        );
+        assert!(!collect_current_flow(&world, &paths, time).is_empty());
     }
 }

@@ -1,7 +1,7 @@
 use glam::{Quat, Vec3};
 use hecs::{Component, World};
 
-use crate::components::{NeuronType, Position};
+use crate::components::{Milliseconds, NeuronType, Position};
 use crate::constants::NODE_RADIUS;
 use crate::measurement::frame::{Corner, Frame};
 use crate::rendering::colors::Palette;
@@ -37,12 +37,12 @@ impl Stimulus {
     }
 }
 
-pub fn shapes(world: &World, palette: &Palette, scene: &mut Scene) {
+pub fn shapes(world: &World, palette: &Palette, time: Milliseconds, scene: &mut Scene) {
     for stimulus in Stimulus::ALL {
         match stimulus {
             Stimulus::CurrentSource => current_source::drawing::shapes(world, scene),
             Stimulus::AlternatingCurrentSource => {
-                alternating_current::drawing::shapes(world, scene)
+                alternating_current::drawing::shapes(world, time, scene)
             }
             Stimulus::TouchSensor => touch_sensor::drawing::shapes(world, palette, scene),
             Stimulus::RegularSpikeGenerator => {
@@ -144,7 +144,7 @@ mod tests {
         Stimulus::TouchSensor.spawn(&mut world, Vec3::X);
         let palette = Theme::Light.palette();
         let mut scene = Scene::default();
-        shapes(&world, &palette, &mut scene);
+        shapes(&world, &palette, Milliseconds::ZERO, &mut scene);
         assert_eq!(scene.rings.len(), 1);
         let mut pads = Scene::default();
         touch_sensor::drawing::shapes(&world, &palette, &mut pads);
@@ -159,7 +159,7 @@ mod tests {
         *world.get::<&mut NeuronType>(generator).unwrap() = NeuronType::Inhibitory;
         let palette = Theme::Light.palette();
         let mut scene = Scene::default();
-        shapes(&world, &palette, &mut scene);
+        shapes(&world, &palette, Milliseconds::ZERO, &mut scene);
         assert_eq!(scene.rings[0].color, palette.inhibitory);
     }
 }

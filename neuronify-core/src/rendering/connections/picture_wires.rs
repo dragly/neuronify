@@ -562,10 +562,10 @@ mod tests {
         let palette = Theme::Dark.palette();
         let corners = picture_wire_corners(&world)[&wire].clone();
         assert!(corners.len() > 2);
-        let path = &connection_paths(&world, &HashMap::new(), &palette)[&wire];
+        let path = &connection_paths(&world, &HashMap::new(), &palette, Milliseconds::ZERO)[&wire];
         assert_eq!(path.points.first(), corners.first());
         assert_eq!(path.points.last(), corners.last());
-        assert!(shown_paths(&world, &HashMap::new(), &palette).is_empty());
+        assert!(shown_paths(&world, &HashMap::new(), &palette, Milliseconds::ZERO).is_empty());
         let drawn = collect_meter_wires(&world, &palette);
         assert_eq!(drawn.first().map(|arc| arc.start), corners.first().copied());
         assert_eq!(drawn.last().map(|arc| arc.end), corners.last().copied());

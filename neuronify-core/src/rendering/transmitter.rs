@@ -353,7 +353,7 @@ mod tests {
             let radii = compartment_radii(world);
             particles(
                 world,
-                &connection_paths(world, &radii, &palette),
+                &connection_paths(world, &radii, &palette, Milliseconds::ZERO),
                 &radii,
                 &palette,
                 self.time,
@@ -694,7 +694,7 @@ mod tests {
         let mut opacities = Vec::new();
         for _ in 0..1600 {
             firing.step(&mut world);
-            let paths = connection_paths(&world, &radii, &palette);
+            let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
             let scene = collect_transmitter(
                 &world,
                 &paths,
