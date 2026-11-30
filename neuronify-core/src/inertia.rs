@@ -21,7 +21,6 @@ struct Glide {
 #[derive(Debug, Default)]
 pub struct Inertia {
     samples: Vec<(Seconds, DVec2)>,
-    panned: bool,
     glide: Option<Glide>,
 }
 
@@ -40,22 +39,19 @@ fn position(vector: DVec2) -> PhysicalPosition<f64> {
 impl Inertia {
     pub fn press(&mut self, scale_factor: f64) -> bool {
         self.samples.clear();
-        self.panned = false;
         self.glide
             .take()
             .is_some_and(|glide| glide.velocity.length() > SLOWEST_POINTS_PER_SECOND * scale_factor)
     }
 
     pub fn track(&mut self, now: Seconds, at: PhysicalPosition<f64>) {
-        self.panned = true;
         self.add(now, vector(at));
     }
 
     pub fn release(&mut self, now: Seconds, scale_factor: f64) {
-        let Some(&(_, last)) = self.samples.last().filter(|_| self.panned) else {
+        let Some(&(_, last)) = self.samples.last() else {
             return;
         };
-        self.panned = false;
         self.add(now, last);
         let velocity = self.velocity();
         self.samples.clear();
