@@ -566,6 +566,7 @@ fn lay_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::Milliseconds;
     use crate::components::{ConnectionView, Selected, Setting};
     use crate::elements::{spawn_synapse, Element};
     use crate::measurement::frame::Corner;
@@ -588,7 +589,7 @@ mod tests {
     fn placed(world: &World) -> Vec<(String, Placement, Vec3)> {
         let palette = Theme::default().palette();
         let radii = compartment_radii(world);
-        let paths = shown_paths(world, &radii, &palette);
+        let paths = shown_paths(world, &radii, &palette, Milliseconds::ZERO);
         let wires = collect_meter_wires(world, &palette);
         let drawn = Drawn {
             radii: &radii,

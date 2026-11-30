@@ -272,7 +272,12 @@ fn erasing_across_an_axon_ending_leaves_the_dendrite_it_ends_on() {
         crate::elements::spawn_cable(&mut world, pair[0], pair[1], false);
     }
     let ending = crate::elements::spawn_cable(&mut world, axon[2], end, true);
-    let paths = connection_paths(&world, &compartment_radii(&world), &Theme::Dark.palette());
+    let paths = connection_paths(
+        &world,
+        &compartment_radii(&world),
+        &Theme::Dark.palette(),
+        Milliseconds::ZERO,
+    );
     let eraser = paths[&ending].point_at(0.7);
 
     drag(&mut editor(Tool::Erase), &mut world, &[eraser]);
@@ -378,10 +383,17 @@ fn the_snapped_tip_ends_where_the_released_axon_will() {
     let palette = Theme::default().palette();
     let (from, ending) = editor.new_ending(&world).unwrap();
     assert_eq!(Some(ending), editor.ending());
-    let preview = crate::rendering::paths::ending_path(&world, from, ending, &palette).unwrap();
+    let preview =
+        crate::rendering::paths::ending_path(&world, from, ending, &palette, Milliseconds::ZERO)
+            .unwrap();
     editor.lift(&mut world);
     assert_eq!(editor.new_ending(&world), None);
-    let paths = connection_paths(&world, &compartment_radii(&world), &palette);
+    let paths = connection_paths(
+        &world,
+        &compartment_radii(&world),
+        &palette,
+        Milliseconds::ZERO,
+    );
     let [released] = &paths
         .values()
         .filter(|path| path.directional)
@@ -3997,6 +4009,7 @@ fn a_picture_wire_is_erased_where_it_is_drawn() {
         &world,
         &compartment_radii(&world),
         &Theme::default().palette(),
+        Milliseconds::ZERO,
     );
     let (_, path) = paths.iter().next().unwrap();
     let mut editor = editor(Tool::Erase);

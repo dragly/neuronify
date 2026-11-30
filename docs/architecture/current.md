@@ -463,7 +463,9 @@ The stimuli follow the same shape in `stimuli`, with `Stimulus` and `Stimulus::A
 (current source, alternating current, touch sensor, regular and random spikes,
 visual input and receptive field), one file and folder per stimulus.
 `stimuli.rs` also holds what several stimuli share:
-`CurrentClamp` for both current sources, `GeneratorDynamics` for everything that fires,
+`CurrentClamp` for both current sources,
+`current_at` for the current either one injects at a given time (it colours their connections and particles),
+`GeneratorDynamics` for everything that fires,
 the square frame of the picture and the receptive field, and their bounds.
 A regular or random spike generator has no `drawing.rs`,
 since both are drawn as a soma inside a ring by `stimuli/drawing.rs`.

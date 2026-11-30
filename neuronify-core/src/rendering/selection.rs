@@ -73,7 +73,13 @@ pub fn collect_selection(world: &World, selection: Entity, palette: &Palette) ->
 
 fn connection_path(world: &World, connection: Entity, palette: &Palette) -> Option<ConnectionPath> {
     world.get::<&Connection>(connection).ok()?;
-    connection_paths(world, &compartment_radii(world), palette).remove(&connection)
+    connection_paths(
+        world,
+        &compartment_radii(world),
+        palette,
+        Milliseconds::ZERO,
+    )
+    .remove(&connection)
 }
 
 pub fn eraser_outline(center: Vec3, palette: &Palette) -> TorusData {
@@ -155,9 +161,14 @@ mod tests {
         let a = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::ZERO);
         let b = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::new(0.0, 0.0, 20.0));
         let synapse = crate::elements::spawn_synapse(&mut world, a, b);
-        let path = connection_paths(&world, &compartment_radii(&world), &Theme::Dark.palette())
-            .remove(&synapse)
-            .unwrap();
+        let path = connection_paths(
+            &world,
+            &compartment_radii(&world),
+            &Theme::Dark.palette(),
+            Milliseconds::ZERO,
+        )
+        .remove(&synapse)
+        .unwrap();
         let selection = select(&world, synapse);
         assert_eq!(selection.cylinders.len(), path.points.len() - 1);
         for (outline, tube) in selection.cylinders.iter().zip(path.points.windows(2)) {

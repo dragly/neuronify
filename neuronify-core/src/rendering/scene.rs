@@ -61,7 +61,7 @@ impl Scene {
 
 pub fn collect_scene(world: &hecs::World, palette: &Palette, time: Milliseconds) -> Scene {
     let radii = compartment_radii(world);
-    let paths = shown_paths(world, &radii, palette);
+    let paths = shown_paths(world, &radii, palette, time);
     collect_scene_along(
         world,
         &radii,
@@ -97,9 +97,9 @@ pub fn collect_scene_along(
         .spheres
         .extend(collect_current_flow(world, paths, time));
     scene.extend(collect_signals(world, paths, palette, time));
-    crate::stimuli::drawing::shapes(world, palette, &mut scene);
+    crate::stimuli::drawing::shapes(world, palette, time, &mut scene);
     crate::measurement::drawing::shapes(world, palette, &mut scene);
-    scene.extend(collect_connection_rings(world, palette));
+    scene.extend(collect_connection_rings(world, palette, time));
     scene
 }
 
@@ -107,9 +107,10 @@ pub fn shown_paths(
     world: &hecs::World,
     radii: &HashMap<Entity, f32>,
     palette: &Palette,
+    time: Milliseconds,
 ) -> BTreeMap<Entity, ConnectionPath> {
     let hidden = hidden_connections(world);
-    let mut paths = connection_paths(world, radii, palette);
+    let mut paths = connection_paths(world, radii, palette, time);
     paths.retain(|entity, _| {
         !hidden.contains(entity)
             && !world
@@ -151,7 +152,13 @@ mod tests {
         view.set_in(world);
         Selected::set(world, selected);
         let palette = Theme::default().palette();
-        shown_paths(world, &compartment_radii(world), &palette).len()
+        shown_paths(
+            world,
+            &compartment_radii(world),
+            &palette,
+            Milliseconds::ZERO,
+        )
+        .len()
     }
 
     #[test]

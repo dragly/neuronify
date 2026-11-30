@@ -153,6 +153,20 @@ impl Default for GeneratorDynamics {
     }
 }
 
+pub fn current_at(world: &World, source: Entity, time: Milliseconds) -> Option<Nanoamperes> {
+    match Stimulus::of(world, source)? {
+        Stimulus::CurrentSource => Some(world.get::<&CurrentClamp>(source).ok()?.current_output),
+        Stimulus::AlternatingCurrentSource => {
+            Some(world.get::<&AlternatingCurrent>(source).ok()?.at(time))
+        }
+        Stimulus::TouchSensor
+        | Stimulus::RegularSpikeGenerator
+        | Stimulus::PoissonGenerator
+        | Stimulus::VisualInput
+        | Stimulus::ReceptiveField => None,
+    }
+}
+
 pub fn framed_size(world: &World, entity: Entity) -> Option<f32> {
     Stimulus::of(world, entity)?.about().size
 }

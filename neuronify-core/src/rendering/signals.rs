@@ -323,7 +323,7 @@ mod tests {
     fn draw(synapse: &Synapse, now: f64) -> (Scene, ConnectionPath) {
         let palette = Theme::Dark.palette();
         let radii = compartment_radii(&synapse.world);
-        let mut paths = connection_paths(&synapse.world, &radii, &palette);
+        let mut paths = connection_paths(&synapse.world, &radii, &palette, Milliseconds::ZERO);
         let scene = collect_signals(&synapse.world, &paths, &palette, Milliseconds(now));
         (scene, paths.remove(&synapse.synapse).unwrap())
     }

@@ -13,16 +13,11 @@ use crate::rendering::shapes::{
     glyph_color, pad, GLYPH_HEIGHT, SCREEN_RIGHT, SCREEN_UP, WAVE_STEPS,
 };
 use crate::stimuli::alternating_current::AlternatingCurrent;
-use crate::stimuli::CurrentClamp;
 
-pub fn shapes(world: &World, shapes: &mut Scene) {
-    for (position, clamp) in world
-        .query::<(&Position, &CurrentClamp)>()
-        .with::<&AlternatingCurrent>()
-        .iter()
-    {
+pub fn shapes(world: &World, time: Milliseconds, shapes: &mut Scene) {
+    for (position, alternating) in world.query::<(&Position, &AlternatingCurrent)>().iter() {
         let center = position.position;
-        pad(shapes, center, current_color(clamp.current_output));
+        pad(shapes, center, current_color(alternating.at(time)));
         let wave: Vec<Vec3> = (0..=WAVE_STEPS)
             .map(|step| {
                 let u = 2.0 * step as f32 / WAVE_STEPS as f32 - 1.0;
@@ -48,11 +43,10 @@ pub fn charge(world: &World, source: Entity, time: Milliseconds) -> Picocoulombs
 mod tests {
     use super::*;
     use crate::stimuli::Stimulus;
-    use neuronify_engine::units::Nanoamperes;
 
-    fn drawn(world: &World) -> Scene {
+    fn drawn(world: &World, time: Milliseconds) -> Scene {
         let mut scene = Scene::default();
-        shapes(world, &mut scene);
+        shapes(world, time, &mut scene);
         scene
     }
 
@@ -60,7 +54,7 @@ mod tests {
     fn alternating_current_sources_carry_a_wave_instead_of_an_arrow() {
         let mut world = World::new();
         Stimulus::AlternatingCurrentSource.spawn(&mut world, Vec3::ZERO);
-        let shapes = drawn(&world);
+        let shapes = drawn(&world, Milliseconds::ZERO);
         let (pad, wave) = shapes.cylinders.split_first().unwrap();
         assert_eq!(wave.len(), WAVE_STEPS);
         let heights: Vec<f32> = wave.iter().map(|segment| segment.start.x).collect();
@@ -70,17 +64,15 @@ mod tests {
 
     #[test]
     fn an_alternating_current_source_glows_with_the_size_of_its_current() {
-        let pad_brightness = |current: f64| {
-            let mut world = World::new();
-            let source = Stimulus::AlternatingCurrentSource.spawn(&mut world, Vec3::ZERO);
-            world
-                .get::<&mut CurrentClamp>(source)
-                .unwrap()
-                .current_output = Nanoamperes(current);
-            let pad = drawn(&world).cylinders[0].start_color;
+        let mut world = World::new();
+        Stimulus::AlternatingCurrentSource.spawn(&mut world, Vec3::ZERO);
+        let period = AlternatingCurrent::default().frequency.period();
+        let pad_brightness = |time: Milliseconds| {
+            let pad = drawn(&world, time).cylinders[0].start_color;
             pad.x + pad.y + pad.z
         };
-        assert!(pad_brightness(0.0) < pad_brightness(0.3));
-        assert_eq!(pad_brightness(0.3), pad_brightness(-0.3));
+        let peak = pad_brightness(0.25 * period);
+        assert!(pad_brightness(Milliseconds::ZERO) < peak);
+        assert!((pad_brightness(0.75 * period) - peak).abs() < 1e-6);
     }
 }

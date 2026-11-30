@@ -9,7 +9,7 @@ use crate::measurement::is_meter;
 use crate::rendering::colors::*;
 use crate::rendering::connections::picture_wire_points;
 use crate::rendering::shapes::{shown_voltage, voltage_fraction};
-use crate::stimuli::{edge_toward, framed_size, CurrentClamp, GeneratorDynamics};
+use crate::stimuli::{current_at, edge_toward, framed_size, GeneratorDynamics};
 use crate::tips::Tip;
 
 /// Spacing between the joints along a connection, the same as between compartments.
@@ -76,12 +76,23 @@ pub fn distance_to_segment(start: Vec3, end: Vec3, point: Vec3) -> Option<f32> {
         .then(|| point.distance(start + t * along))
 }
 
+struct Coloring<'a> {
+    display: NeuronDisplay,
+    palette: &'a Palette,
+    time: Milliseconds,
+}
+
 fn connection_colors(
+    world: &hecs::World,
     from: EntityRef,
     to: EntityRef,
-    display: &NeuronDisplay,
-    palette: &Palette,
+    coloring: &Coloring,
 ) -> (Vec3, Vec3) {
+    let Coloring {
+        display,
+        palette,
+        time,
+    } = coloring;
     let value = |target: EntityRef| -> f32 {
         if let (true, Some(state)) = (target.has::<Compartment>(), target.get::<&NodeState>()) {
             shown_fraction(shown_voltage(&state, display))
@@ -98,8 +109,8 @@ fn connection_colors(
     };
     let start_value = value(from);
     let end_value = value(to);
-    if let Some(clamp) = from.get::<&CurrentClamp>() {
-        let color = current_color(clamp.current_output);
+    if let Some(current) = current_at(world, from.entity(), *time) {
+        let color = current_color(current);
         (color, color)
     } else if from.has::<GeneratorDynamics>() {
         let color = palette.generator(
@@ -160,8 +171,13 @@ pub fn connection_paths(
     world: &hecs::World,
     radii: &HashMap<Entity, f32>,
     palette: &Palette,
+    time: Milliseconds,
 ) -> BTreeMap<Entity, ConnectionPath> {
-    let display = NeuronDisplay::of(world);
+    let coloring = Coloring {
+        display: NeuronDisplay::of(world),
+        palette,
+        time,
+    };
     let mut wires = picture_wire_points(world);
     let pairs: HashSet<(Entity, Entity)> = world
         .query::<&Connection>()
@@ -190,7 +206,7 @@ pub fn connection_paths(
             let end = glided_end(world, entity, target);
             Some((
                 entity,
-                path_ending_at(world, connection, end, bend, radii, &display, palette)?,
+                path_ending_at(world, connection, end, bend, radii, &coloring)?,
             ))
         })
         .collect()
@@ -218,6 +234,7 @@ pub fn ending_path(
     from: Entity,
     to: Entity,
     palette: &Palette,
+    time: Milliseconds,
 ) -> Option<ConnectionPath> {
     let connection = Connection {
         from,
@@ -226,8 +243,12 @@ pub fn ending_path(
         directional: true,
     };
     let radii = crate::rendering::compartment_radii(world);
-    let display = NeuronDisplay::of(world);
-    path_of(world, &connection, 0.0, &radii, &display, palette)
+    let coloring = Coloring {
+        display: NeuronDisplay::of(world),
+        palette,
+        time,
+    };
+    path_ending_at(world, &connection, None, 0.0, &radii, &coloring)
 }
 
 pub fn ending_path_to(
@@ -236,6 +257,7 @@ pub fn ending_path_to(
     onto: Entity,
     (end, radius): (Vec3, f32),
     palette: &Palette,
+    time: Milliseconds,
 ) -> Option<ConnectionPath> {
     let connection = Connection {
         from,
@@ -245,16 +267,12 @@ pub fn ending_path_to(
     };
     let mut radii = crate::rendering::compartment_radii(world);
     radii.insert(onto, radius);
-    let display = NeuronDisplay::of(world);
-    path_ending_at(
-        world,
-        &connection,
-        Some(end),
-        0.0,
-        &radii,
-        &display,
+    let coloring = Coloring {
+        display: NeuronDisplay::of(world),
         palette,
-    )
+        time,
+    };
+    path_ending_at(world, &connection, Some(end), 0.0, &radii, &coloring)
 }
 
 fn glided_end(world: &hecs::World, connection: Entity, end: Vec3) -> Option<Vec3> {
@@ -264,8 +282,13 @@ fn glided_end(world: &hecs::World, connection: Entity, end: Vec3) -> Option<Vec3
     Some(gliding.from.lerp(end, 1.0 - left * left * left))
 }
 
-pub fn tip_path(world: &hecs::World, tip: &Tip, palette: &Palette) -> Option<ConnectionPath> {
-    dangling_path(world, tip.from, &[tip.root, tip.knob], palette)
+pub fn tip_path(
+    world: &hecs::World,
+    tip: &Tip,
+    palette: &Palette,
+    time: Milliseconds,
+) -> Option<ConnectionPath> {
+    dangling_path(world, tip.from, &[tip.root, tip.knob], palette, time)
 }
 
 pub fn dangling_path(
@@ -273,13 +296,18 @@ pub fn dangling_path(
     from: Entity,
     points: &[Vec3],
     palette: &Palette,
+    time: Milliseconds,
 ) -> Option<ConnectionPath> {
     let [.., before, end] = points else {
         return None;
     };
     let source = world.entity(from).ok()?;
-    let display = NeuronDisplay::of(world);
-    let (start_color, end_color) = connection_colors(source, source, &display, palette);
+    let coloring = Coloring {
+        display: NeuronDisplay::of(world),
+        palette,
+        time,
+    };
+    let (start_color, end_color) = connection_colors(world, source, source, &coloring);
     Some(ConnectionPath {
         points: points.to_vec(),
         radius: CONNECTION_RADIUS,
@@ -292,17 +320,6 @@ pub fn dangling_path(
         terminal_radius: SOMA_TERMINAL_RADIUS,
         terminal_direction: (*end - *before).normalize_or_zero(),
     })
-}
-
-fn path_of(
-    world: &hecs::World,
-    connection: &Connection,
-    bend: f32,
-    radii: &HashMap<Entity, f32>,
-    display: &NeuronDisplay,
-    palette: &Palette,
-) -> Option<ConnectionPath> {
-    path_ending_at(world, connection, None, bend, radii, display, palette)
 }
 
 pub fn full_terminal_radius(radii: &HashMap<Entity, f32>, target: Entity) -> f32 {
@@ -318,8 +335,7 @@ fn path_ending_at(
     end: Option<Vec3>,
     bend: f32,
     radii: &HashMap<Entity, f32>,
-    display: &NeuronDisplay,
-    palette: &Palette,
+    coloring: &Coloring,
 ) -> Option<ConnectionPath> {
     let from = world.entity(connection.from).ok()?;
     let to = world.entity(connection.to).ok()?;
@@ -347,7 +363,7 @@ fn path_ending_at(
         Some(&radius) if from_compartment => radius,
         _ => (CONNECTION_RADIUS * connection.strength as f32).max(0.05),
     };
-    let (start_color, end_color) = connection_colors(from, to, display, palette);
+    let (start_color, end_color) = connection_colors(world, from, to, coloring);
     let points = bent_line(start, end, bend, trim);
     let terminal_direction = match &points[..] {
         [.., before, last] => *last - *before,
@@ -395,7 +411,12 @@ mod tests {
         *world.get::<&mut NodeState>(from).unwrap() = NodeState::at(Millivolts(-50.0));
         *world.get::<&mut NodeState>(to).unwrap() = NodeState::at(Millivolts(-80.0));
 
-        let paths = connection_paths(&world, &HashMap::new(), &Theme::Dark.palette());
+        let paths = connection_paths(
+            &world,
+            &HashMap::new(),
+            &Theme::Dark.palette(),
+            Milliseconds::ZERO,
+        );
 
         let path = &paths[&connection];
         let brightness = |color: Vec3| color.x + color.y + color.z;
@@ -456,7 +477,12 @@ mod tests {
         let onto_soma = crate::elements::spawn_cable(&mut world, tip, soma, true);
         let radii = crate::rendering::compartment_radii(&world);
 
-        let paths = connection_paths(&world, &radii, &Theme::default().palette());
+        let paths = connection_paths(
+            &world,
+            &radii,
+            &Theme::default().palette(),
+            Milliseconds::ZERO,
+        );
 
         let cleft = |ending: Entity, target: Vec3, target_radius: f32| {
             let path = &paths[&ending];
@@ -490,7 +516,13 @@ mod tests {
             let ending = crate::elements::spawn_cable(&mut world, tip, dendrite, true);
             world.get::<&mut Connection>(ending).unwrap().strength = strength;
             let radii = crate::rendering::compartment_radii(&world);
-            connection_paths(&world, &radii, &Theme::default().palette())[&ending].terminal_radius
+            connection_paths(
+                &world,
+                &radii,
+                &Theme::default().palette(),
+                Milliseconds::ZERO,
+            )[&ending]
+                .terminal_radius
         };
         assert_eq!(terminal_radius(4.0), 2.0 * COMPARTMENT_TERMINAL_RADIUS);
         assert_eq!(
@@ -519,7 +551,7 @@ mod tests {
                 .spawn(&mut world, Vec3::new(0.0, 0.0, 10.0));
             crate::elements::spawn_connection(&mut world, from, to);
             let radii = crate::rendering::compartment_radii(&world);
-            let made = connection_paths(&world, &radii, &palette)
+            let made = connection_paths(&world, &radii, &palette, Milliseconds::ZERO)
                 .into_values()
                 .next()
                 .unwrap();
@@ -528,7 +560,8 @@ mod tests {
                 Vec3::new(0.3, 0.0, 3.0),
                 Vec3::new(0.3, 0.0, 6.0),
             ];
-            let dangling = dangling_path(&world, from, &points, &palette).unwrap();
+            let dangling =
+                dangling_path(&world, from, &points, &palette, Milliseconds::ZERO).unwrap();
             assert_eq!(dangling.radius, made.radius, "{element:?}");
             assert_eq!(dangling.start_color, made.start_color, "{element:?}");
             assert_eq!(dangling.inhibitory, made.inhibitory, "{element:?}");

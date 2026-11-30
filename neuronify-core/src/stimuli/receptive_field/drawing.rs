@@ -132,7 +132,7 @@ mod tests {
     use crate::stimuli::drawing::FRAME_STRENGTH;
     use crate::stimuli::receptive_field::ReceptiveField;
     use crate::stimuli::visual_input::{spawn_picture_wire, Pattern};
-    use neuronify_engine::units::Hertz;
+    use neuronify_engine::units::{Hertz, Milliseconds};
 
     fn center_surround() -> ReceptiveFieldCell {
         ReceptiveFieldCell {
@@ -248,7 +248,7 @@ mod tests {
         ));
         let palette = Theme::Dark.palette();
         let mut scene = Scene::default();
-        crate::stimuli::drawing::shapes(&world, &palette, &mut scene);
+        crate::stimuli::drawing::shapes(&world, &palette, Milliseconds::ZERO, &mut scene);
         let top = scene
             .discs
             .iter()
