@@ -75,16 +75,20 @@ pub fn schedule(
 }
 
 #[derive(Default)]
-pub struct Speakers {
-    output: Option<Output>,
-    opened: bool,
+pub enum Speakers {
+    #[default]
+    Unopened,
+    Silent,
+    Playing(Output),
 }
 
 impl Speakers {
     fn open(&mut self) {
-        if !self.opened {
-            self.opened = true;
-            self.output = Output::open();
+        if let Speakers::Unopened = self {
+            *self = match Output::open() {
+                Some(output) => Speakers::Playing(output),
+                None => Speakers::Silent,
+            };
         }
     }
 
@@ -92,7 +96,7 @@ impl Speakers {
         if needed || cfg!(target_arch = "wasm32") {
             self.open();
         }
-        if let Some(output) = &self.output {
+        if let Speakers::Playing(output) = self {
             output.unlock();
         }
     }
@@ -102,7 +106,7 @@ impl Speakers {
             return;
         }
         self.open();
-        let Some(output) = &mut self.output else {
+        let Speakers::Playing(output) = self else {
             return;
         };
         for &(sound, volume, delay) in plays.iter().take(MAXIMUM_PLAYS_PER_FRAME) {
