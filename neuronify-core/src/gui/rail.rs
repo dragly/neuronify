@@ -111,14 +111,18 @@ const SECTIONS: [&[(Slot, Key)]; 2] = [
 
 pub struct RailResponse {
     pub rect: Rect,
-    pub menu: Option<Response>,
-    pub add: Option<Rect>,
-    pub stimulate: Option<Rect>,
+    pub buttons: Option<RailButtons>,
+}
+
+pub struct RailButtons {
+    pub menu: Response,
+    pub add: Rect,
+    pub stimulate: Rect,
 }
 
 pub struct BarResponse {
-    pub add: Option<Rect>,
-    pub stimulate: Option<Rect>,
+    pub add: Rect,
+    pub stimulate: Rect,
 }
 
 #[derive(Default)]
@@ -243,9 +247,7 @@ impl Rail {
             }
             return RailResponse {
                 rect: shown.rect,
-                menu: None,
-                add: None,
-                stimulate: None,
+                buttons: None,
             };
         }
         let height = context.content_rect().height() - 2.0 * MARGIN;
@@ -427,11 +429,19 @@ impl Rail {
             .iter()
             .find(|(slot, _)| *slot == STIMULATION)
             .map(|(_, rect)| *rect);
+        let (Some(add), Some(stimulate)) = (add, stimulate) else {
+            return RailResponse {
+                rect: rail,
+                buttons: None,
+            };
+        };
         RailResponse {
             rect: rail,
-            menu: Some(inner.inner),
-            add,
-            stimulate,
+            buttons: Some(RailButtons {
+                menu: inner.inner,
+                add,
+                stimulate,
+            }),
         }
     }
 
@@ -568,8 +578,6 @@ impl Rail {
     ) -> BarResponse {
         let chrome = Chrome::of(theme);
         let width = context.content_rect().width() - 2.0 * TOOL_BAR_MARGIN;
-        let mut add = None;
-        let mut stimulate = None;
         let order = if self.adding {
             Order::Foreground
         } else {
@@ -591,23 +599,24 @@ impl Rail {
                                     / TOOL_BAR_SLOTS as f32,
                                 ITEM_HEIGHT,
                             );
-                            for tool in [Tool::Edit, Tool::Stimulate, Tool::Erase] {
+                            let mut tool_slot = |ui: &mut Ui, tool: Tool| {
                                 let on = editor.tool == tool;
                                 let response = ui
                                     .allocate_ui(slot, |ui| {
                                         tool_item(ui, chrome, theme, tool, tool.name(), on)
                                     })
                                     .inner;
-                                if tool == Tool::Stimulate {
-                                    stimulate = Some(response.rect);
-                                }
                                 if response.clicked() {
                                     self.press(editor, tool);
                                     if self.flyout == Some(STIMULATION) {
                                         *playback_open = false;
                                     }
                                 }
-                            }
+                                response.rect
+                            };
+                            tool_slot(ui, Tool::Edit);
+                            let stimulate = tool_slot(ui, Tool::Stimulate);
+                            tool_slot(ui, Tool::Erase);
                             let response = ui
                                 .allocate_ui(slot, |ui| {
                                     add_button(ui, chrome, theme, editor, self.adding)
@@ -616,7 +625,7 @@ impl Rail {
                             if response.clicked() {
                                 self.adding = !self.adding;
                             }
-                            add = Some(response.rect);
+                            let add = response.rect;
                             let response = ui
                                 .allocate_ui(slot, |ui| {
                                     item(
@@ -637,9 +646,13 @@ impl Rail {
                                     self.flyout = None;
                                 }
                             }
-                        });
-                    });
+                            BarResponse { add, stimulate }
+                        })
+                        .inner
+                    })
+                    .inner
             });
+        let BarResponse { add, stimulate } = bar.inner;
         if self.stimulation_open(editor) {
             egui::Area::new(Id::new("stimulation"))
                 .anchor(
@@ -654,8 +667,8 @@ impl Rail {
                     });
                 });
         }
-        match add.filter(|_| !self.adding) {
-            Some(add) => {
+        match self.adding {
+            false => {
                 let screen = context.content_rect();
                 let lift = match *playback_open {
                     true => BAR_HEIGHT + POPOVER_GAP,
@@ -681,7 +694,7 @@ impl Rail {
                     },
                 );
             }
-            None => self.stroke_open = false,
+            true => self.stroke_open = false,
         }
         if self.adding {
             let bar_rect = bar.response.rect;
@@ -691,7 +704,7 @@ impl Rail {
                 input.pointer.any_pressed()
                     && input.pointer.interact_pos().is_some_and(|position| {
                         let on_sheet = sheet.contains(position) && !bar_rect.contains(position);
-                        !on_sheet && !add.is_some_and(|add| add.contains(position))
+                        !on_sheet && !add.contains(position)
                     })
             });
             if pressed_elsewhere {
