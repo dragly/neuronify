@@ -151,22 +151,26 @@ impl Gui {
         {
             let canvas = canvas_area(context.content_rect(), self.rail.is_shown());
             empty_scene::message(context, theme, canvas, invitation);
-            if let Some(add) = rail.add.filter(|_| !self.rail.is_open() && !self.menu_open) {
-                empty_scene::callout(context, theme, add, false);
+            if let Some(buttons) = rail
+                .buttons
+                .as_ref()
+                .filter(|_| !self.rail.is_open() && !self.menu_open)
+            {
+                empty_scene::callout(context, theme, buttons.add, false);
             }
         }
         let quiet = !self.rail.is_open() && !self.menu_open;
-        if let (Some(age), Some(stimulate)) = (controls.stimulate_pulse, rail.stimulate) {
+        if let (Some(age), Some(buttons)) = (controls.stimulate_pulse, &rail.buttons) {
             if quiet {
-                stimulate_pulse::paint(context, theme, stimulate, age);
+                stimulate_pulse::paint(context, theme, buttons.stimulate, age);
             }
         }
-        let menu_button = rail.menu.map(|menu| {
+        let menu_button = rail.buttons.map(|buttons| {
             let position = pos2(
                 rail.rect.right() + POPOVER_GAP,
-                menu.rect.top() - MENU_PADDING as f32,
+                buttons.menu.rect.top() - MENU_PADDING as f32,
             );
-            (menu, position)
+            (buttons.menu, position)
         });
         self.inspector.show(
             context,
@@ -261,9 +265,9 @@ impl Gui {
         );
         let add = bar.add;
         let quiet = !self.rail.is_open() && !self.playback_open && !self.menu_open;
-        if let (Some(age), Some(stimulate)) = (controls.stimulate_pulse, bar.stimulate) {
+        if let Some(age) = controls.stimulate_pulse {
             if quiet {
-                stimulate_pulse::paint(context, theme, stimulate, age);
+                stimulate_pulse::paint(context, theme, bar.stimulate, age);
             }
         }
         let invitation = self
@@ -272,7 +276,7 @@ impl Gui {
         if let Some(invitation) = invitation.filter(|_| !self.rail.is_open()) {
             let canvas = canvas_area(context.content_rect(), false);
             empty_scene::message(context, theme, canvas, invitation);
-            if let Some(add) = add.filter(|_| !self.playback_open && !self.menu_open) {
+            if !self.playback_open && !self.menu_open {
                 empty_scene::callout(context, theme, add, true);
             }
         }
