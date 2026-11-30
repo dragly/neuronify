@@ -91,8 +91,7 @@ struct CableLink {
 
 pub struct Engine {
     network: Network,
-    built: bool,
-    fingerprint: u64,
+    built_from: Option<u64>,
     preparation: Preparation,
     places: Vec<Option<(Entity, Place)>>,
     nodes: Vec<(Entity, Place)>,
@@ -369,8 +368,7 @@ impl Engine {
         network.set_time(time);
         Engine {
             network,
-            built: false,
-            fingerprint: 0,
+            built_from: None,
             preparation: Preparation::default(),
             places: Vec::new(),
             nodes: Vec::new(),
@@ -393,8 +391,7 @@ impl Engine {
     pub fn build(world: &World) -> Engine {
         let mut engine = Engine::default();
         engine.rebuild(world);
-        engine.fingerprint = Fingerprint::of(world);
-        engine.built = true;
+        engine.built_from = Some(Fingerprint::of(world));
         engine
     }
 
@@ -417,15 +414,13 @@ impl Engine {
     pub fn sync(&mut self, world: &mut World) -> bool {
         self.network.set_celsius(bounded_celsius(world));
         let fingerprint = Fingerprint::of(world);
-        if self.built && fingerprint == self.fingerprint {
-            return false;
-        }
-        if self.built {
-            self.store(world);
+        match self.built_from {
+            Some(built_from) if built_from == fingerprint => return false,
+            Some(_) => self.store(world),
+            None => {}
         }
         self.rebuild(world);
-        self.fingerprint = Fingerprint::of(world);
-        self.built = true;
+        self.built_from = Some(fingerprint);
         true
     }
 
@@ -1123,7 +1118,7 @@ impl Engine {
 
     pub fn store(&self, world: &mut World) {
         let preparation = Preparation::of(world);
-        if self.built && preparation != self.preparation {
+        if self.built_from.is_some() && preparation != self.preparation {
             rest(world, preparation);
         } else {
             self.store_cells(world);
