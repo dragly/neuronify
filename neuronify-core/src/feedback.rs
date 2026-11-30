@@ -91,8 +91,14 @@ pub struct Feedback {
     attach_ring: Option<AttachRing>,
     attach_burst: Option<AttachBurst>,
     loupe_snap: Option<Seconds>,
-    loupe: Option<LoupeCorner>,
-    loupe_focus: Option<(LoupeFocus, Seconds)>,
+    loupe: Option<Loupe>,
+}
+
+#[derive(Clone, Copy)]
+struct Loupe {
+    corner: LoupeCorner,
+    focus: LoupeFocus,
+    drawn_at: Seconds,
 }
 
 impl Feedback {
@@ -325,7 +331,6 @@ impl Feedback {
         let finger = pointer.mouse.position.filter(|_| self.shows_loupe(pointer));
         let Some(finger) = finger else {
             self.loupe = None;
-            self.loupe_focus = None;
             return;
         };
         let pixels_per_point = context.pixels_per_point();
@@ -333,18 +338,21 @@ impl Feedback {
         let subject = self.loupe_subject(pointer, application, pixels_per_point);
         let target = LoupeFocus::of(finger, subject);
         let now = input::now();
-        let focus = match self.loupe_focus {
-            Some((previous, at)) => target.eased(previous, (now - at).0 as f32),
+        let focus = match self.loupe {
+            Some(loupe) => target.eased(loupe.focus, (now - loupe.drawn_at).0 as f32),
             None => target,
         };
-        self.loupe_focus = Some((focus, now));
         let size = egui::vec2(
             application.config.width as f32,
             application.config.height as f32,
         );
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size / pixels_per_point);
-        let corner = LoupeCorner::next(self.loupe, finger, screen);
-        self.loupe = Some(corner);
+        let corner = LoupeCorner::next(self.loupe.map(|loupe| loupe.corner), finger, screen);
+        self.loupe = Some(Loupe {
+            corner,
+            focus,
+            drawn_at: now,
+        });
         let (progress, flash) = self.loupe_rim(pointer, application);
         let snap = self
             .loupe_snap
