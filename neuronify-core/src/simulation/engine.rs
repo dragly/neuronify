@@ -98,11 +98,11 @@ pub struct Engine {
     cables: Vec<(Entity, usize, usize)>,
     sources: Vec<Entity>,
     source_index: HashMap<Entity, usize>,
-    generators: Vec<(Entity, usize)>,
-    conductances: Vec<(Entity, usize)>,
-    currents: Vec<(Entity, usize)>,
-    adaptations: Vec<(Entity, usize)>,
-    bursts: Vec<(Entity, usize)>,
+    generators: Vec<Entity>,
+    conductances: Vec<Entity>,
+    currents: Vec<Entity>,
+    adaptations: Vec<Entity>,
+    bursts: Vec<Entity>,
     clamps: HashMap<(usize, usize), Nanoamperes>,
     cable_conductances: HashMap<Entity, f64>,
     probes: Vec<(Entity, Entity, usize)>,
@@ -456,7 +456,7 @@ impl Engine {
     }
 
     pub fn fire(&mut self, world: &World, entity: Entity) {
-        if let Some(&(_, generator)) = self.generators.iter().find(|(e, _)| *e == entity) {
+        if let Some(generator) = self.generators.iter().position(|&e| e == entity) {
             if world.satisfies::<&TouchSensor>(entity) {
                 self.network.generators[generator].fire();
             }
@@ -507,7 +507,7 @@ impl Engine {
     }
 
     pub fn set_rate(&mut self, generator: Entity, rate: Hertz) {
-        if let Some(&(_, index)) = self.generators.iter().find(|(e, _)| *e == generator) {
+        if let Some(index) = self.generators.iter().position(|&e| e == generator) {
             self.network.generators[index].rhythm = Rhythm::Poisson {
                 rate: rate.to_kilohertz(),
             };
@@ -854,8 +854,8 @@ impl Engine {
             .collect();
         for (entity, rhythm, since) in generators {
             let source = self.source(entity);
-            let generator = self.network.add_generator(source, rhythm, since);
-            self.generators.push((entity, generator));
+            self.network.add_generator(source, rhythm, since);
+            self.generators.push(entity);
         }
 
         let mut connections: Vec<(Entity, Connection)> = world
@@ -915,7 +915,7 @@ impl Engine {
                 for time in state.pending {
                     self.network.schedule(time, Target::Conductance(synapse));
                 }
-                self.conductances.push((entity, synapse));
+                self.conductances.push(entity);
             } else if let Ok(synapse) = world.get::<&CurrentSynapse>(entity) {
                 let Some(source) = self.source_of(connection.from) else {
                     continue;
@@ -933,7 +933,7 @@ impl Engine {
                 for &time in &synapse.triggers {
                     self.network.schedule(time, Target::Current(index));
                 }
-                self.currents.push((entity, index));
+                self.currents.push(entity);
             } else if world.satisfies::<&ImmediateFireSynapse>(entity) {
                 let (Some(source), Some(soma)) = (
                     self.source_of(connection.from),
@@ -1006,7 +1006,7 @@ impl Engine {
                 for &time in &pending.adaptation {
                     self.network.schedule(time, Target::Adaptation(index));
                 }
-                self.adaptations.push((entity, index));
+                self.adaptations.push(entity);
             }
             if let Ok(burst) = world.get::<&BurstCurrent>(entity) {
                 let index = self.network.add_burst(Burst {
@@ -1020,7 +1020,7 @@ impl Engine {
                 for &time in &pending.burst {
                     self.network.schedule(time, Target::Burst(index));
                 }
-                self.bursts.push((entity, index));
+                self.bursts.push(entity);
             }
             if let Some(soma) = place.soma.and_then(Firing::rule) {
                 let tree = place.tree;
@@ -1069,7 +1069,7 @@ impl Engine {
         for (entity, state) in missing {
             let _ = world.insert_one(entity, state);
         }
-        for &(entity, generator) in &self.generators {
+        for (generator, &entity) in self.generators.iter().enumerate() {
             if let Ok(mut dynamics) = world.get::<&mut GeneratorDynamics>(entity) {
                 dynamics.time_since_fire = self.network.generators[generator].since;
             }
@@ -1085,7 +1085,7 @@ impl Engine {
             }
         }
         let pending_for = |target| pending.get(&target).into_iter().flatten().copied();
-        for &(entity, index) in &self.conductances {
+        for (index, &entity) in self.conductances.iter().enumerate() {
             if let Ok(mut state) = world.get::<&mut SynapseState>(entity) {
                 state.open = self.network.conductances[index].open;
                 state.pending.clear();
@@ -1094,7 +1094,7 @@ impl Engine {
                     .extend(pending_for(Target::Conductance(index)));
             }
         }
-        for &(entity, index) in &self.currents {
+        for (index, &entity) in self.currents.iter().enumerate() {
             if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
                 let state = &self.network.currents[index];
                 synapse.exponential = state.exponential;
@@ -1123,14 +1123,14 @@ impl Engine {
         } else {
             self.store_cells(world);
         }
-        for &(entity, index) in &self.conductances {
+        for (index, &entity) in self.conductances.iter().enumerate() {
             let state = SynapseState {
                 open: self.network.conductances[index].open,
                 pending: self.network.pending(Target::Conductance(index)),
             };
             let _ = world.insert_one(entity, state);
         }
-        for &(entity, index) in &self.currents {
+        for (index, &entity) in self.currents.iter().enumerate() {
             if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
                 let state = &self.network.currents[index];
                 synapse.exponential = state.exponential;
@@ -1139,7 +1139,7 @@ impl Engine {
             }
         }
         self.store_adaptations(world);
-        for &(entity, generator) in &self.generators {
+        for (generator, &entity) in self.generators.iter().enumerate() {
             if let Ok(mut dynamics) = world.get::<&mut GeneratorDynamics>(entity) {
                 dynamics.time_since_fire = self.network.generators[generator].since;
             }
@@ -1152,12 +1152,12 @@ impl Engine {
     }
 
     fn store_adaptations(&self, world: &mut World) {
-        for &(entity, index) in &self.adaptations {
+        for (index, &entity) in self.adaptations.iter().enumerate() {
             if let Ok(mut adaptation) = world.get::<&mut AdaptationCurrent>(entity) {
                 adaptation.conductance = self.network.adaptations[index].conductance;
             }
         }
-        for &(entity, index) in &self.bursts {
+        for (index, &entity) in self.bursts.iter().enumerate() {
             if let Ok(mut burst) = world.get::<&mut BurstCurrent>(entity) {
                 burst.boost = self.network.bursts[index].boost;
             }
@@ -1165,16 +1165,6 @@ impl Engine {
     }
 
     fn store_pending_events(&self, world: &mut World) {
-        let adaptations: HashMap<usize, Entity> = self
-            .adaptations
-            .iter()
-            .map(|&(entity, index)| (index, entity))
-            .collect();
-        let bursts: HashMap<usize, Entity> = self
-            .bursts
-            .iter()
-            .map(|&(entity, index)| (index, entity))
-            .collect();
         let somas: HashMap<(usize, usize), Entity> = self
             .nodes
             .iter()
@@ -1184,12 +1174,12 @@ impl Engine {
         for (target, time) in self.network.pending_all() {
             match target {
                 Target::Adaptation(index) => {
-                    if let Some(&entity) = adaptations.get(&index) {
+                    if let Some(&entity) = self.adaptations.get(index) {
                         pending.entry(entity).or_default().adaptation.push(time);
                     }
                 }
                 Target::Burst(index) => {
-                    if let Some(&entity) = bursts.get(&index) {
+                    if let Some(&entity) = self.bursts.get(index) {
                         pending.entry(entity).or_default().burst.push(time);
                     }
                 }
