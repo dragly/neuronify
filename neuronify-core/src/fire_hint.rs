@@ -12,23 +12,45 @@ const FADE: Seconds = Seconds(0.25);
 
 #[derive(Default)]
 pub struct FireHint {
-    learned: bool,
-    quiet: bool,
-    waited: bool,
+    stage: Stage,
     shape: (usize, usize),
     still_since: Seconds,
-    tapped: Option<(Entity, Seconds)>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Stage {
+    #[default]
+    Unseen,
+    Quiet {
+        tap: Option<Tap>,
+    },
+    Stirred,
+    Learned,
+}
+
+#[derive(Clone, Copy)]
+struct Tap {
+    neuron: Entity,
+    at: Seconds,
+}
+
+impl Tap {
+    fn age(&self, now: Seconds) -> Option<Seconds> {
+        let age = now - self.at;
+        (age >= Seconds::ZERO && age < ANSWER).then_some(age)
+    }
 }
 
 impl FireHint {
     pub fn forget_world(&mut self) {
-        self.quiet = false;
-        self.waited = false;
-        self.tapped = None;
+        self.stage = match self.stage {
+            Stage::Learned => Stage::Learned,
+            Stage::Unseen | Stage::Quiet { .. } | Stage::Stirred => Stage::Unseen,
+        };
     }
 
     pub fn update(&mut self, world: &World, now: Seconds) {
-        if self.learned {
+        if let Stage::Learned = self.stage {
             return;
         }
         let shape = (
@@ -39,46 +61,52 @@ impl FireHint {
             self.shape = shape;
             self.still_since = now;
         }
-        self.quiet = quiet(world);
-        if self.quiet {
-            self.waited = true;
-        } else if self.waited && fired(world) {
-            self.learned = true;
-            self.tapped = None;
-        }
+        self.stage = match (quiet(world), self.stage) {
+            (_, Stage::Learned) => Stage::Learned,
+            (true, Stage::Quiet { tap }) => Stage::Quiet { tap },
+            (true, Stage::Unseen | Stage::Stirred) => Stage::Quiet { tap: None },
+            (false, Stage::Unseen) => Stage::Unseen,
+            (false, Stage::Quiet { .. } | Stage::Stirred) if fired(world) => Stage::Learned,
+            (false, Stage::Quiet { .. } | Stage::Stirred) => Stage::Stirred,
+        };
     }
 
     pub fn tap(&mut self, world: &World, tapped: Entity, tool: Tool, now: Seconds) -> bool {
-        if !self.quiet || tool == Tool::Stimulate || !somas(world).contains_key(&tapped) {
+        let Stage::Quiet { tap } = &mut self.stage else {
+            return false;
+        };
+        if tool == Tool::Stimulate || !somas(world).contains_key(&tapped) {
             return false;
         }
-        self.tapped = Some((tapped, now));
+        *tap = Some(Tap {
+            neuron: tapped,
+            at: now,
+        });
         true
     }
 
     pub fn answer(&self, world: &World, now: Seconds) -> Option<(Entity, f32)> {
-        let (tapped, _) = self.tapped?;
-        let age = self.answer_age(now)?;
-        if !world.contains(tapped) {
+        let Stage::Quiet { tap: Some(tap) } = self.stage else {
+            return None;
+        };
+        let age = tap.age(now)?;
+        if !world.contains(tap.neuron) {
             return None;
         }
         let shown = (age / FADE).min((ANSWER - age) / FADE).clamp(0.0, 1.0);
-        Some((tapped, shown as f32))
+        Some((tap.neuron, shown as f32))
     }
 
     pub fn pulse(&self, tool: Tool, now: Seconds) -> Option<Seconds> {
-        if !self.quiet || tool == Tool::Stimulate {
+        let Stage::Quiet { tap } = self.stage else {
+            return None;
+        };
+        if tool == Tool::Stimulate {
             return None;
         }
         let late = now - self.still_since - LATE;
-        self.answer_age(now)
+        tap.and_then(|tap| tap.age(now))
             .or((late >= Seconds::ZERO).then_some(late))
-    }
-
-    fn answer_age(&self, now: Seconds) -> Option<Seconds> {
-        let (_, since) = self.tapped?;
-        let age = now - since;
-        (self.quiet && age >= Seconds::ZERO && age < ANSWER).then_some(age)
     }
 }
 
