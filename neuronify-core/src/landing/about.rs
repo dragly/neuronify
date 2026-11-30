@@ -56,9 +56,17 @@ pub enum AboutChoice {
 pub struct AboutScreen {
     version: &'static str,
     license_shown: bool,
-    third_party: Option<Result<ThirdParty, String>>,
-    opened: Option<usize>,
+    third_party: ThirdPartyLicenses,
     icon: Option<(usize, TextureHandle)>,
+}
+
+enum ThirdPartyLicenses {
+    Hidden,
+    Failed(String),
+    Shown {
+        third_party: ThirdParty,
+        opened: Option<usize>,
+    },
 }
 
 impl AboutScreen {
@@ -66,8 +74,7 @@ impl AboutScreen {
         AboutScreen {
             version,
             license_shown: false,
-            third_party: None,
-            opened: None,
+            third_party: ThirdPartyLicenses::Hidden,
             icon: None,
         }
     }
@@ -147,27 +154,36 @@ impl AboutScreen {
 
         heading(ui, colors, THIRD_PARTY);
         paragraph(ui, colors, THIRD_PARTY_INTRO);
-        let label = if self.third_party.is_some() {
-            HIDE_THIRD_PARTY
-        } else {
-            SHOW_THIRD_PARTY
+        let label = match self.third_party {
+            ThirdPartyLicenses::Hidden => SHOW_THIRD_PARTY,
+            ThirdPartyLicenses::Failed(_) | ThirdPartyLicenses::Shown { .. } => HIDE_THIRD_PARTY,
         };
         if text_button(ui, colors, label).clicked() {
             self.third_party = match self.third_party {
-                Some(_) => None,
-                None => Some(third_party::load()),
+                ThirdPartyLicenses::Hidden => match third_party::load() {
+                    Ok(third_party) => ThirdPartyLicenses::Shown {
+                        third_party,
+                        opened: None,
+                    },
+                    Err(error) => ThirdPartyLicenses::Failed(error),
+                },
+                ThirdPartyLicenses::Failed(_) | ThirdPartyLicenses::Shown { .. } => {
+                    ThirdPartyLicenses::Hidden
+                }
             };
-            self.opened = None;
         }
-        match &self.third_party {
-            Some(Ok(third_party)) => {
+        match &mut self.third_party {
+            ThirdPartyLicenses::Shown {
+                third_party,
+                opened,
+            } => {
                 ui.add_space(PARAGRAPH_GAP);
                 for (index, package) in third_party.packages.iter().enumerate() {
-                    let opened = self.opened == Some(index);
+                    let open = *opened == Some(index);
                     if package_row(ui, colors, &package.title(), &package.license).clicked() {
-                        self.opened = (!opened).then_some(index);
+                        *opened = (!open).then_some(index);
                     }
-                    if opened {
+                    if open {
                         for text in package
                             .texts
                             .iter()
@@ -178,11 +194,11 @@ impl AboutScreen {
                     }
                 }
             }
-            Some(Err(error)) => {
+            ThirdPartyLicenses::Failed(error) => {
                 ui.add_space(PARAGRAPH_GAP);
                 paragraph(ui, colors, error);
             }
-            None => {}
+            ThirdPartyLicenses::Hidden => {}
         }
         ui.add_space(40.0);
         back
