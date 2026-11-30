@@ -866,6 +866,7 @@ impl visula::Simulation for Neuronify {
             Theme::Light => egui::Theme::Light,
         });
         self.sync_pointer_with_gui(context);
+        gui::file_error(context, &mut self.file_error);
         if let Some(about) = &mut self.about {
             if let Some(AboutChoice::Back) = about.show(context, self.theme) {
                 self.about = None;
@@ -908,7 +909,6 @@ impl visula::Simulation for Neuronify {
             }
             return;
         }
-        gui::file_error(context, &mut self.file_error);
         let (feedback, pointer) = self.pointer_feedback();
         let drawing = feedback.shows_loupe(&pointer);
         let speed = self.speed;
