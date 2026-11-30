@@ -936,7 +936,7 @@ fn paint_folder(
 mod tests {
     use super::*;
     use crate::components::*;
-    use crate::landing::preview::{PreviewMode, PREVIEW_FADE_IN};
+    use crate::landing::preview::{Showing, PREVIEW_FADE_IN};
     use egui::{Event, PointerButton, Pos2, RawInput, Shape};
     use hecs::Entity;
 
@@ -1363,7 +1363,7 @@ mod tests {
     fn still_previews_are_drawn_again_when_the_theme_changes() {
         let context = egui::Context::default();
         let mut landing = LandingScreen::new(false);
-        landing.examples_by_category[0][0].preview.mode = PreviewMode::Still;
+        landing.examples_by_category[0][0].preview.showing = Showing::Still(None);
         for theme in [Theme::Dark, Theme::Light] {
             run_at(
                 &context,
@@ -1374,8 +1374,11 @@ mod tests {
                 0.0,
                 theme,
             );
-            let preview = &landing.examples_by_category[0][0].preview;
-            assert_eq!(preview.still_drawing.as_ref().unwrap().theme, theme);
+            let Showing::Still(Some(drawing)) = &landing.examples_by_category[0][0].preview.showing
+            else {
+                panic!("the preview is not still");
+            };
+            assert_eq!(drawing.theme, theme);
         }
     }
 
