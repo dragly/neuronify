@@ -26,22 +26,53 @@ pub const NOTE_TEXT_Y: f32 = 0.02;
 const PREPARED_CHARACTERS: RangeInclusive<char> = ' '..='~';
 const PREPARED_GLYPHS_PER_FRAME: usize = 2;
 
-fn colors(theme: Theme, link: bool) -> [Vec4; 2] {
-    match (theme, link) {
-        (Theme::Dark, false) => [srgb(30, 30, 46), srgb(205, 214, 244)].map(|c| c.extend(1.0)),
-        (Theme::Dark, true) => [srgb(137, 180, 250), srgb(17, 17, 27)].map(|c| c.extend(1.0)),
-        (Theme::Light, false) => [
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoteKind {
+    Note,
+    Link,
+}
+
+#[derive(Default)]
+struct Layers<T> {
+    notes: T,
+    links: T,
+}
+
+impl<T> Layers<T> {
+    fn get_mut(&mut self, kind: NoteKind) -> &mut T {
+        match kind {
+            NoteKind::Note => &mut self.notes,
+            NoteKind::Link => &mut self.links,
+        }
+    }
+}
+
+#[derive(Default)]
+struct LaidOut {
+    backgrounds: TessellatedGeometry,
+    text: TessellatedGeometry<GlyphVertex>,
+}
+
+fn colors(theme: Theme, kind: NoteKind) -> [Vec4; 2] {
+    match (theme, kind) {
+        (Theme::Dark, NoteKind::Note) => {
+            [srgb(30, 30, 46), srgb(205, 214, 244)].map(|c| c.extend(1.0))
+        }
+        (Theme::Dark, NoteKind::Link) => {
+            [srgb(137, 180, 250), srgb(17, 17, 27)].map(|c| c.extend(1.0))
+        }
+        (Theme::Light, NoteKind::Note) => [
             Vec4::new(0.95, 0.95, 0.85, 1.0),
             Vec4::new(0.1, 0.1, 0.15, 1.0),
         ],
-        (Theme::Light, true) => [srgb(30, 102, 245).extend(1.0), Vec4::ONE],
+        (Theme::Light, NoteKind::Link) => [srgb(30, 102, 245).extend(1.0), Vec4::ONE],
     }
 }
 
 /// The geometry of one note around its own center, rebuilt only when its text or size changes.
 struct NoteGeometry {
     text: String,
-    link: bool,
+    kind: NoteKind,
     width: f32,
     height: f32,
     half_extent: [f32; 2],
@@ -58,11 +89,11 @@ impl Layer {
     fn both(
         application: &visula::Application,
         theme: Theme,
-    ) -> Result<[Layer; 2], visula_core::ShaderError> {
-        Ok([
-            Layer::new(application, colors(theme, false))?,
-            Layer::new(application, colors(theme, true))?,
-        ])
+    ) -> Result<Layers<Layer>, visula_core::ShaderError> {
+        Ok(Layers {
+            notes: Layer::new(application, colors(theme, NoteKind::Note))?,
+            links: Layer::new(application, colors(theme, NoteKind::Link))?,
+        })
     }
 
     fn new(
@@ -93,7 +124,7 @@ impl Layer {
         &mut self,
         application: &visula::Application,
         atlas: &GlyphAtlas,
-        (backgrounds, text): &(TessellatedGeometry, TessellatedGeometry<GlyphVertex>),
+        LaidOut { backgrounds, text }: &LaidOut,
     ) {
         self.backgrounds.update_geometry(
             &application.device,
@@ -123,7 +154,7 @@ impl Layer {
 /// Moving a note only uploads new vertices.
 pub struct NoteRenderer {
     theme: Theme,
-    layers: [Layer; 2],
+    layers: Layers<Layer>,
     atlas: GlyphAtlas,
     unprepared: RangeInclusive<char>,
     notes: HashMap<Entity, NoteGeometry>,
@@ -161,16 +192,20 @@ impl NoteRenderer {
             .query::<(Entity, (&Annotation, &Position, &NoteSize, Option<&Link>))>()
             .iter()
         {
+            let kind = match link {
+                Some(_) => NoteKind::Link,
+                None => NoteKind::Note,
+            };
             let current = self.notes.get(&entity).is_some_and(|note| {
                 note.text == annotation.text
-                    && note.link == link.is_some()
+                    && note.kind == kind
                     && note.width == size.width
                     && note.height == size.height
             });
             if !current {
                 self.notes.insert(
                     entity,
-                    build_note_geometry(&mut self.atlas, &annotation.text, size, link.is_some()),
+                    build_note_geometry(&mut self.atlas, &annotation.text, size, kind),
                 );
                 changed = true;
             }
@@ -184,31 +219,30 @@ impl NoteRenderer {
         if !changed && placed == self.uploaded {
             return;
         }
-        for (layer, geometry) in self.layers.iter_mut().zip(layout(&self.notes, &placed)) {
-            layer.upload(application, &self.atlas, &geometry);
-        }
+        let laid = layout(&self.notes, &placed);
+        self.layers
+            .notes
+            .upload(application, &self.atlas, &laid.notes);
+        self.layers
+            .links
+            .upload(application, &self.atlas, &laid.links);
         self.uploaded = placed;
     }
 
     pub fn render(&self, data: &mut visula::RenderData) {
-        for layer in &self.layers {
-            layer.render(data);
-        }
+        self.layers.notes.render(data);
+        self.layers.links.render(data);
     }
 }
 
 /// Places every note's geometry at its position, in drawing order,
 /// returning the backgrounds and the text of the notes and of the links.
-fn layout(
-    notes: &HashMap<Entity, NoteGeometry>,
-    placed: &[(Entity, Vec3)],
-) -> [(TessellatedGeometry, TessellatedGeometry<GlyphVertex>); 2] {
+fn layout(notes: &HashMap<Entity, NoteGeometry>, placed: &[(Entity, Vec3)]) -> Layers<LaidOut> {
     let rectangles: Vec<Rectangle> = placed
         .iter()
         .map(|(entity, position)| Rectangle::around(*position, notes[entity].half_extent))
         .collect();
-    let mut layers: [(TessellatedGeometry, TessellatedGeometry<GlyphVertex>); 2] =
-        Default::default();
+    let mut layers: Layers<LaidOut> = Layers::default();
     for (index, (entity, position)) in placed.iter().enumerate() {
         let note = &notes[entity];
         // The notes are flat, so a note on top hides whatever lies under it
@@ -217,9 +251,11 @@ fn layout(
             .filter(|cover| cover.overlaps(&rectangles[index]))
             .copied()
             .collect();
-        let (backgrounds, text) = &mut layers[usize::from(note.link)];
-        backgrounds.merge(&uncovered(translated(&note.background, *position), &covers));
-        text.merge(&uncovered(translated(&note.glyphs, *position), &covers));
+        let laid = layers.get_mut(note.kind);
+        laid.backgrounds
+            .merge(&uncovered(translated(&note.background, *position), &covers));
+        laid.text
+            .merge(&uncovered(translated(&note.glyphs, *position), &covers));
     }
     layers
 }
@@ -236,7 +272,7 @@ fn build_note_geometry(
     atlas: &mut GlyphAtlas,
     text: &str,
     size: &NoteSize,
-    link: bool,
+    kind: NoteKind,
 ) -> NoteGeometry {
     let width = size.width.max(0.5);
     let height = size.height.max(0.5);
@@ -259,7 +295,7 @@ fn build_note_geometry(
     };
     NoteGeometry {
         text: text.to_string(),
-        link,
+        kind,
         width: size.width,
         height: size.height,
         half_extent: [width * 0.5, height * 0.5],
@@ -618,21 +654,24 @@ mod tests {
         let geometry = HashMap::from([
             (
                 note,
-                build_note_geometry(&mut atlas, "A note", &size, false),
+                build_note_geometry(&mut atlas, "A note", &size, NoteKind::Note),
             ),
-            (link, build_note_geometry(&mut atlas, "Next ›", &size, true)),
+            (
+                link,
+                build_note_geometry(&mut atlas, "Next ›", &size, NoteKind::Link),
+            ),
         ]);
         let placed = [(note, Vec3::ZERO), (link, Vec3::Z * 20.0)];
-        let [notes, links] = layout(&geometry, &placed);
+        let Layers { notes, links } = layout(&geometry, &placed);
         let note_background = rectangle(size.width, size.height).vertices.len();
-        assert_eq!(notes.0.vertices.len(), note_background);
-        assert_eq!(links.0.vertices.len(), note_background);
-        assert!(!notes.1.vertices.is_empty() && !links.1.vertices.is_empty());
+        assert_eq!(notes.backgrounds.vertices.len(), note_background);
+        assert_eq!(links.backgrounds.vertices.len(), note_background);
+        assert!(!notes.text.vertices.is_empty() && !links.text.vertices.is_empty());
     }
 
     #[test]
     fn hidden_text_keeps_its_texels_in_place() {
-        let note = build_note_geometry(&mut atlas(), "H", &NoteSize::default(), false);
+        let note = build_note_geometry(&mut atlas(), "H", &NoteSize::default(), NoteKind::Note);
         let [first, opposite] = [note.glyphs.vertices[0], note.glyphs.vertices[2]];
         let cover = Rectangle {
             min: [-0.1, -1.0],
@@ -656,19 +695,24 @@ mod tests {
     fn dark_notes_have_bright_text_and_every_note_and_link_reads_clearly() {
         let luminance = |color: Vec4| color.truncate().dot(Vec3::new(0.2126, 0.7152, 0.0722));
         for theme in [Theme::Dark, Theme::Light] {
-            for link in [false, true] {
-                let [background, text] = colors(theme, link).map(luminance);
+            for kind in [NoteKind::Note, NoteKind::Link] {
+                let [background, text] = colors(theme, kind).map(luminance);
                 let (bright, dark) = (background.max(text), background.min(text));
-                assert!((bright + 0.05) / (dark + 0.05) > 4.5, "{theme:?} {link}");
+                assert!((bright + 0.05) / (dark + 0.05) > 4.5, "{theme:?} {kind:?}");
             }
-            let [background, text] = colors(theme, false).map(luminance);
+            let [background, text] = colors(theme, NoteKind::Note).map(luminance);
             assert_eq!(text > background, theme == Theme::Dark);
         }
     }
 
     #[test]
     fn centers_text_in_the_note() {
-        let note = build_note_geometry(&mut atlas(), "Hello there", &NoteSize::default(), false);
+        let note = build_note_geometry(
+            &mut atlas(),
+            "Hello there",
+            &NoteSize::default(),
+            NoteKind::Note,
+        );
         let xs = note.glyphs.vertices.iter().map(|v| v.position[0]);
         let (min, max) = xs.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
         assert!((min + max).abs() < 0.1, "min={min} max={max}");
