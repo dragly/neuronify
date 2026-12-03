@@ -201,7 +201,8 @@ impl Gui {
         let picked = self.menu(
             context,
             &menu_button,
-            (Align2::LEFT_TOP, menu_position),
+            Align2::LEFT_TOP,
+            menu_position,
             &mut controls,
         );
         choice.or(picked)
@@ -300,7 +301,7 @@ impl Gui {
             Placement::Sheet,
         );
         let position = pos2(more.rect.right(), more.rect.bottom() + FAB_GAP);
-        let picked = self.menu(context, &more, (Align2::RIGHT_TOP, position), &mut controls);
+        let picked = self.menu(context, &more, Align2::RIGHT_TOP, position, &mut controls);
         choice.or(picked)
     }
 
@@ -308,7 +309,8 @@ impl Gui {
         &mut self,
         context: &Context,
         button: &Response,
-        (pivot, position): (Align2, Pos2),
+        pivot: Align2,
+        position: Pos2,
         controls: &mut Controls,
     ) -> Option<MenuChoice> {
         if button.clicked() {
@@ -317,17 +319,17 @@ impl Gui {
         if !self.menu_open {
             return None;
         }
-        let (picked, opened_link, rect) = menu(context, pivot, position, controls);
+        let shown = menu(context, pivot, position, controls);
         let pressed_elsewhere = context.input(|input| {
             input.pointer.any_pressed()
                 && input.pointer.interact_pos().is_some_and(|position| {
-                    !rect.contains(position) && !button.rect.contains(position)
+                    !shown.rect.contains(position) && !button.rect.contains(position)
                 })
         });
-        if picked.is_some() || opened_link || pressed_elsewhere {
+        if shown.picked.is_some() || shown.opened_link || pressed_elsewhere {
             self.menu_open = false;
         }
-        picked
+        shown.picked
     }
 }
 
@@ -569,12 +571,13 @@ fn corner_buttons(context: &Context, theme: Theme) -> bool {
     examples_clicked
 }
 
-fn menu(
-    context: &Context,
-    pivot: Align2,
-    position: Pos2,
-    controls: &mut Controls,
-) -> (Option<MenuChoice>, bool, Rect) {
+struct ShownMenu {
+    picked: Option<MenuChoice>,
+    opened_link: bool,
+    rect: Rect,
+}
+
+fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Controls) -> ShownMenu {
     let chrome = Chrome::of(*controls.theme);
     let saving = controls.saving;
     let mut picked = None;
@@ -739,7 +742,11 @@ fn menu(
         })
         .response
         .rect;
-    (picked, opened_link, rect)
+    ShownMenu {
+        picked,
+        opened_link,
+        rect,
+    }
 }
 
 fn stacked_row(ui: &mut Ui, chrome: &Chrome, label: &str, value: impl FnOnce(&mut Ui)) {
