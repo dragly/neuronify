@@ -27,7 +27,6 @@ use visula::{CustomEvent, RenderData, ShadowRenderData};
 use crate::input::{self, FirstFinger, Mouse, TouchGesture, Touches};
 use crate::simulation;
 use crate::tools::{ConnectionHint, Tool};
-use hecs::Entity;
 
 #[cfg(target_arch = "wasm32")]
 const SAVED_NAME: &str = "circuit.neuronify";
@@ -983,13 +982,10 @@ impl visula::Simulation for Neuronify {
 
     fn handle_event(&mut self, application: &mut visula::Application, event: &Event<CustomEvent>) {
         if is_press(event) {
-            let needed = self
-                .world
-                .query::<(Entity, &Loudspeaker)>()
-                .iter()
-                .next()
-                .is_some();
-            self.speakers.unlock(needed);
+            if self.world.query::<&Loudspeaker>().iter().next().is_some() {
+                self.speakers.open();
+            }
+            self.speakers.unlock();
         }
         if matches!(
             event,
