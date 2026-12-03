@@ -31,7 +31,7 @@ use crate::links;
 use crate::rendering::Theme;
 use crate::tools::Tool;
 pub use attach_ring::{dwell_progress, AttachBurst, AttachRing, WAITING};
-use empty_scene::EmptyScene;
+use empty_scene::{CalloutSide, EmptyScene};
 pub use hitboxes::{paint_hitboxes, reach_slider};
 pub use hold_ring::{paint_hold_ring, HoldRing, Look};
 use icons::Icon;
@@ -156,7 +156,7 @@ impl Gui {
                 .as_ref()
                 .filter(|_| !self.rail.is_open() && !self.menu_open)
             {
-                empty_scene::callout(context, theme, buttons.add, false);
+                empty_scene::callout(context, theme, buttons.add, CalloutSide::Beside);
             }
         }
         let quiet = !self.rail.is_open() && !self.menu_open;
@@ -278,7 +278,7 @@ impl Gui {
             let canvas = canvas_area(context.content_rect(), false);
             empty_scene::message(context, theme, canvas, invitation);
             if !self.playback_open && !self.menu_open {
-                empty_scene::callout(context, theme, add, true);
+                empty_scene::callout(context, theme, add, CalloutSide::Above);
             }
         }
         if self.playback_open {
