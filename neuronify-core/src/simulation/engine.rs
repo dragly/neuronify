@@ -66,6 +66,7 @@ impl Firing {
 
 #[derive(Clone, Copy, Debug)]
 struct Place {
+    entity: Entity,
     tree: usize,
     point: usize,
     soma: Option<Firing>,
@@ -78,6 +79,18 @@ impl Place {
             point: self.point,
         }
     }
+}
+
+struct BuiltCable {
+    entity: Entity,
+    tree: usize,
+    cable: usize,
+}
+
+struct WireProbe {
+    wire: Entity,
+    target: Entity,
+    probe: usize,
 }
 
 struct CableLink {
@@ -93,9 +106,9 @@ pub struct Engine {
     network: Network,
     built_from: Option<u64>,
     preparation: Preparation,
-    places: Vec<Option<(Entity, Place)>>,
-    nodes: Vec<(Entity, Place)>,
-    cables: Vec<(Entity, usize, usize)>,
+    places: Vec<Option<Place>>,
+    nodes: Vec<Place>,
+    cables: Vec<BuiltCable>,
     sources: Vec<Entity>,
     source_index: HashMap<Entity, usize>,
     generators: Vec<Entity>,
@@ -103,9 +116,9 @@ pub struct Engine {
     currents: Vec<Entity>,
     adaptations: Vec<Entity>,
     bursts: Vec<Entity>,
-    clamps: HashMap<(usize, usize), Nanoamperes>,
+    clamps: HashMap<Site, Nanoamperes>,
     cable_conductances: HashMap<Entity, f64>,
-    probes: Vec<(Entity, Entity, usize)>,
+    probes: Vec<WireProbe>,
     touched: Vec<Site>,
     spikes: Vec<Spike>,
 }
@@ -426,7 +439,7 @@ impl Engine {
 
     fn place(&self, entity: Entity) -> Option<Place> {
         match self.places.get(entity.id() as usize) {
-            Some(&Some((stored, place))) if stored == entity => Some(place),
+            Some(&Some(place)) if place.entity == entity => Some(place),
             _ => None,
         }
     }
@@ -437,10 +450,10 @@ impl Engine {
     }
 
     pub fn cable_voltages(&self, cable: Entity) -> Option<Vec<Millivolts>> {
-        let &(_, tree, index) = self.cables.iter().find(|(entity, _, _)| *entity == cable)?;
-        let tree = self.network.tree(tree);
+        let built = self.cables.iter().find(|built| built.entity == cable)?;
+        let tree = self.network.tree(built.tree);
         Some(
-            tree.cable_points(index)
+            tree.cable_points(built.cable)
                 .iter()
                 .map(|&point| tree.voltage(point))
                 .collect(),
@@ -449,7 +462,7 @@ impl Engine {
 
     pub fn inject(&mut self, entity: Entity, current: Nanoamperes) {
         if let Some(place) = self.place(entity) {
-            let base = self.clamps.get(&(place.tree, place.point)).copied();
+            let base = self.clamps.get(&place.site()).copied();
             let tree = self.network.tree_mut(place.tree);
             tree.inject(place.point, base.unwrap_or(Nanoamperes::ZERO) + current);
         }
@@ -474,7 +487,7 @@ impl Engine {
 
     pub fn touch(&mut self, world: &World, sites: Vec<(Entity, Nanoamperes)>) {
         for site in std::mem::take(&mut self.touched) {
-            let base = self.clamps.get(&(site.tree, site.point)).copied();
+            let base = self.clamps.get(&site).copied();
             self.network
                 .tree_mut(site.tree)
                 .inject(site.point, base.unwrap_or(Nanoamperes::ZERO));
@@ -709,6 +722,7 @@ impl Engine {
                 tree.detect(node, TERMINAL_THRESHOLD, source);
             }
             places.push(Place {
+                entity,
                 tree: index,
                 point,
                 soma,
@@ -744,16 +758,20 @@ impl Engine {
             );
         }
         let first_cable = self.cables.len();
-        for (&entity, place) in order.iter().zip(places) {
-            self.nodes.push((entity, place));
-            let slot = entity.id() as usize;
+        for place in places {
+            self.nodes.push(place);
+            let slot = place.entity.id() as usize;
             if self.places.len() <= slot {
                 self.places.resize(slot + 1, None);
             }
-            self.places[slot] = Some((entity, place));
+            self.places[slot] = Some(place);
         }
         for (cable, link) in tree_links.iter().enumerate() {
-            self.cables.push((link.entity, index, cable));
+            self.cables.push(BuiltCable {
+                entity: link.entity,
+                tree: index,
+                cable,
+            });
             for end in [link.from, link.to] {
                 *self.cable_conductances.entry(end).or_default() +=
                     cable_conductance(link.cable.diameter);
@@ -776,10 +794,11 @@ impl Engine {
     fn restore(&mut self, world: &World, index: usize, first_cable: usize) {
         let celsius = self.network.celsius();
         let tree = self.network.tree_mut(index);
-        for &(entity, place) in self.nodes.iter().rev() {
+        for &place in self.nodes.iter().rev() {
             if place.tree != index {
                 break;
             }
+            let entity = place.entity;
             let rest = world
                 .get::<&LeakyNeuron>(entity)
                 .map_or(self.preparation.resting_potential(), |neuron| {
@@ -795,12 +814,12 @@ impl Engine {
                 Err(_) => tree.set_state(place.point, rest, &[], celsius),
             }
         }
-        for &(entity, _, cable) in &self.cables[first_cable..] {
-            let points = tree.cable_points(cable).to_vec();
+        for built in &self.cables[first_cable..] {
+            let points = tree.cable_points(built.cable).to_vec();
             let [first, ref inner @ .., last] = points[..] else {
                 continue;
             };
-            let state = world.get::<&CableState>(entity);
+            let state = world.get::<&CableState>(built.entity);
             match state {
                 Ok(state) if state.voltage.len() == inner.len() => {
                     let stride = state.gates.len() / inner.len().max(1);
@@ -880,7 +899,7 @@ impl Engine {
                         });
                     }
                     Err(_) => {
-                        *self.clamps.entry((target.tree, target.point)).or_default() +=
+                        *self.clamps.entry(target.site()).or_default() +=
                             sign * clamp.current_output;
                     }
                 }
@@ -951,13 +970,13 @@ impl Engine {
                 );
             }
         }
-        let clamps: Vec<((usize, usize), Nanoamperes)> = self
+        let clamps: Vec<(Site, Nanoamperes)> = self
             .clamps
             .iter()
             .map(|(&site, &current)| (site, current))
             .collect();
-        for ((tree, point), current) in clamps {
-            self.network.tree_mut(tree).inject(point, current);
+        for (site, current) in clamps {
+            self.network.tree_mut(site.tree).inject(site.point, current);
         }
         let wired: Vec<(Entity, Entity)> = world
             .query::<(Entity, &Connection)>()
@@ -968,17 +987,22 @@ impl Engine {
         for (wire, from) in wired {
             if let Some(place) = self.place(from) {
                 let probe = self.network.add_probe(place.site(), PROBE_EVERY);
-                self.probes.push((wire, from, probe));
+                self.probes.push(WireProbe {
+                    wire,
+                    target: from,
+                    probe,
+                });
             }
         }
 
-        let somas: Vec<(Entity, Place)> = self
+        let somas: Vec<Place> = self
             .nodes
             .iter()
-            .filter(|(_, place)| place.soma.is_some())
+            .filter(|place| place.soma.is_some())
             .copied()
             .collect();
-        for (entity, place) in somas {
+        for place in somas {
+            let entity = place.entity;
             let Some(source) = self.source_of(entity) else {
                 continue;
             };
@@ -1044,21 +1068,21 @@ impl Engine {
             }
         }
         let mut missing = Vec::new();
-        for &(entity, index, cable) in &self.cables {
-            let tree = self.network.tree(index);
-            let points = tree.cable_points(cable);
+        for built in &self.cables {
+            let tree = self.network.tree(built.tree);
+            let points = tree.cable_points(built.cable);
             let inner = &points[1..points.len() - 1];
             if inner.is_empty() {
                 continue;
             }
             let voltages = inner.iter().map(|&point| tree.voltage(point));
-            match world.get::<&mut CableState>(entity) {
+            match world.get::<&mut CableState>(built.entity) {
                 Ok(mut state) => {
                     state.voltage.clear();
                     state.voltage.extend(voltages);
                 }
                 Err(_) => missing.push((
-                    entity,
+                    built.entity,
                     CableState {
                         voltage: voltages.collect(),
                         gates: inner.iter().flat_map(|&point| tree.gates(point)).collect(),
@@ -1108,10 +1132,10 @@ impl Engine {
     pub fn samples(&mut self) -> Vec<ProbeSamples> {
         self.probes
             .iter()
-            .map(|&(wire, target, probe)| ProbeSamples {
-                wire,
-                target,
-                samples: self.network.samples(probe).collect(),
+            .map(|probe| ProbeSamples {
+                wire: probe.wire,
+                target: probe.target,
+                samples: self.network.samples(probe.probe).collect(),
             })
             .collect()
     }
@@ -1165,10 +1189,16 @@ impl Engine {
     }
 
     fn store_pending_events(&self, world: &mut World) {
-        let somas: HashMap<(usize, usize), Entity> = self
+        let somas: HashMap<Target, Entity> = self
             .nodes
             .iter()
-            .filter_map(|&(entity, place)| Some(((place.tree, place.soma?.rule()?), entity)))
+            .filter_map(|place| {
+                let fire = Target::Fire {
+                    tree: place.tree,
+                    soma: place.soma?.rule()?,
+                };
+                Some((fire, place.entity))
+            })
             .collect();
         let mut pending: HashMap<Entity, PendingEvents> = HashMap::new();
         for (target, time) in self.network.pending_all() {
@@ -1183,24 +1213,24 @@ impl Engine {
                         pending.entry(entity).or_default().burst.push(time);
                     }
                 }
-                Target::Fire { tree, soma } => {
-                    if let Some(&entity) = somas.get(&(tree, soma)) {
+                Target::Fire { .. } => {
+                    if let Some(&entity) = somas.get(&target) {
                         pending.entry(entity).or_default().fire.push(time);
                     }
                 }
                 Target::Conductance(_) | Target::Current(_) => {}
             }
         }
-        for &(entity, place) in &self.nodes {
+        for place in &self.nodes {
             if place.soma.is_none() {
                 continue;
             }
-            match pending.remove(&entity) {
+            match pending.remove(&place.entity) {
                 Some(events) => {
-                    let _ = world.insert_one(entity, events);
+                    let _ = world.insert_one(place.entity, events);
                 }
                 None => {
-                    let _ = world.remove_one::<PendingEvents>(entity);
+                    let _ = world.remove_one::<PendingEvents>(place.entity);
                 }
             }
         }
@@ -1208,7 +1238,7 @@ impl Engine {
 
     fn store_cells(&self, world: &mut World) {
         let mut missing_nodes = Vec::new();
-        for &(entity, place) in &self.nodes {
+        for place in &self.nodes {
             let tree = self.network.tree(place.tree);
             let state = NodeState {
                 voltage: tree.voltage(place.point),
@@ -1217,24 +1247,24 @@ impl Engine {
                     .soma
                     .map_or(Milliseconds::INFINITY, |firing| firing.since(tree)),
             };
-            match world.get::<&mut NodeState>(entity) {
+            match world.get::<&mut NodeState>(place.entity) {
                 Ok(mut stored) => *stored = state,
-                Err(_) => missing_nodes.push((entity, state)),
+                Err(_) => missing_nodes.push((place.entity, state)),
             }
         }
         let mut missing_cables = Vec::new();
-        for &(entity, index, cable) in &self.cables {
-            let tree = self.network.tree(index);
-            let points = tree.cable_points(cable);
+        for built in &self.cables {
+            let tree = self.network.tree(built.tree);
+            let points = tree.cable_points(built.cable);
             let inner = &points[1..points.len() - 1];
             let mut state = CableState::default();
             for &point in inner {
                 state.voltage.push(tree.voltage(point));
                 state.gates.extend(tree.gates(point));
             }
-            match world.get::<&mut CableState>(entity) {
+            match world.get::<&mut CableState>(built.entity) {
                 Ok(mut stored) => *stored = state,
-                Err(_) => missing_cables.push((entity, state)),
+                Err(_) => missing_cables.push((built.entity, state)),
             }
         }
         for (entity, state) in missing_nodes {
