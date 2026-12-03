@@ -6,7 +6,7 @@ mod folder;
 use chrono::{DateTime, Utc};
 
 use crate::components::Seconds;
-use crate::serialization::{self, Meta, LONGEST_DESCRIPTION};
+use crate::serialization::{self, Details, Meta, LONGEST_DESCRIPTION};
 
 #[cfg(target_arch = "wasm32")]
 use browser::Store;
@@ -20,8 +20,7 @@ const LONGEST_NAME: usize = 50;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedSimulation {
     pub id: String,
-    pub name: String,
-    pub description: String,
+    pub details: Details,
     pub modified: DateTime<Utc>,
     pub bytes: Vec<u8>,
 }
@@ -96,12 +95,11 @@ impl Library {
         self.revision
     }
 
-    pub fn create(&mut self, name: &str, description: &str, bytes: Vec<u8>) -> String {
+    pub fn create(&mut self, details: Details, bytes: Vec<u8>) -> String {
         let id = new_id();
         self.save(SavedSimulation {
             id: id.clone(),
-            name: name.to_owned(),
-            description: description.to_owned(),
+            details,
             modified: Utc::now(),
             bytes,
         });
@@ -112,17 +110,18 @@ impl Library {
         let index = match self.simulations.iter().position(|s| s.id == simulation.id) {
             Some(index) => {
                 let saved = &mut self.simulations[index];
-                saved.bytes = with_details(simulation.bytes, &saved.name, &saved.description);
+                saved.bytes = with_details(simulation.bytes, &saved.details);
                 saved.modified = simulation.modified;
                 index
             }
             None => {
-                let name = self.unique_name(&simulation.name, None);
-                let description = bounded_description(&simulation.description);
-                let bytes = with_details(simulation.bytes, &name, &description);
+                let details = Details {
+                    name: self.unique_name(&simulation.details.name, None),
+                    description: bounded_description(&simulation.details.description),
+                };
+                let bytes = with_details(simulation.bytes, &details);
                 self.simulations.push(SavedSimulation {
-                    name,
-                    description,
+                    details,
                     bytes,
                     ..simulation
                 });
@@ -148,25 +147,26 @@ impl Library {
         }
     }
 
-    pub fn edit_details(&mut self, id: &str, name: &str, description: &str) {
+    pub fn edit_details(&mut self, id: &str, details: &Details) {
         let Some(index) = self.simulations.iter().position(|s| s.id == id) else {
             return;
         };
-        let name = match name.trim() {
-            "" => self.simulations[index].name.clone(),
-            name => self.unique_name(name, Some(id)),
+        let details = Details {
+            name: match details.name.trim() {
+                "" => self.simulations[index].details.name.clone(),
+                name => self.unique_name(name, Some(id)),
+            },
+            description: bounded_description(&details.description),
         };
-        let description = bounded_description(description);
         let simulation = &mut self.simulations[index];
-        if simulation.name == name && simulation.description == description {
+        if simulation.details == details {
             return;
         }
         let old = simulation.clone();
-        simulation.bytes = with_details(std::mem::take(&mut simulation.bytes), &name, &description);
-        simulation.name = name;
-        simulation.description = description;
+        simulation.bytes = with_details(std::mem::take(&mut simulation.bytes), &details);
+        simulation.details = details;
         if let Some(store) = &mut self.store {
-            if let Err(problem) = store.rename(&old.name, simulation) {
+            if let Err(problem) = store.rename(&old.details.name, simulation) {
                 *simulation = old;
                 self.problems.push(problem);
             }
@@ -186,20 +186,24 @@ impl Library {
     }
 
     fn add_read(&mut self, simulation: SavedSimulation) {
-        let simulation = match serialization::meta(&simulation.bytes) {
-            Some(meta) => SavedSimulation {
+        let read = match serialization::meta(&simulation.bytes) {
+            Some(meta) => Details {
                 name: match meta.name.trim() {
-                    "" => simulation.name,
+                    "" => simulation.details.name,
                     _ => meta.name,
                 },
                 description: bounded_description(&meta.description),
-                ..simulation
             },
-            None => simulation,
+            None => simulation.details,
         };
-        let name = self.unique_name(&simulation.name, None);
-        self.simulations
-            .push(SavedSimulation { name, ..simulation });
+        let details = Details {
+            name: self.unique_name(&read.name, None),
+            ..read
+        };
+        self.simulations.push(SavedSimulation {
+            details,
+            ..simulation
+        });
     }
 
     fn changed(&mut self) {
@@ -210,8 +214,11 @@ impl Library {
     }
 
     fn sort(&mut self) {
-        self.simulations
-            .sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+        self.simulations.sort_by(|a, b| {
+            b.modified
+                .cmp(&a.modified)
+                .then(a.details.name.cmp(&b.details.name))
+        });
     }
 
     fn unique_name(&self, wanted: &str, renamed: Option<&str>) -> String {
@@ -226,7 +233,7 @@ impl Library {
         let taken = |name: &str| {
             self.simulations.iter().any(|simulation| {
                 Some(simulation.id.as_str()) != renamed
-                    && simulation.name.to_lowercase() == name.to_lowercase()
+                    && simulation.details.name.to_lowercase() == name.to_lowercase()
             })
         };
         let mut name = wanted.to_owned();
@@ -239,8 +246,8 @@ impl Library {
     }
 }
 
-fn with_details(bytes: Vec<u8>, name: &str, description: &str) -> Vec<u8> {
-    serialization::with_details(&bytes, name, description).unwrap_or(bytes)
+fn with_details(bytes: Vec<u8>, details: &Details) -> Vec<u8> {
+    serialization::with_details(&bytes, details).unwrap_or(bytes)
 }
 
 fn bounded_description(description: &str) -> String {
@@ -259,44 +266,37 @@ fn new_id() -> String {
 
 pub struct Autosave {
     id: String,
-    name: String,
-    description: String,
+    details: Details,
     last_edit: Option<Seconds>,
 }
 
 impl Autosave {
-    pub fn copy_of(name: &str, description: &str) -> Autosave {
+    pub fn copy_of(details: Details) -> Autosave {
         Autosave {
             id: new_id(),
-            name: name.to_owned(),
-            description: description.to_owned(),
+            details,
             last_edit: None,
         }
     }
 
     pub fn saved(library: &Library, id: String) -> Autosave {
-        let (name, description) = match library.get(&id) {
-            Some(simulation) => (simulation.name.clone(), simulation.description.clone()),
-            None => (UNTITLED.to_owned(), String::new()),
+        let details = match library.get(&id) {
+            Some(simulation) => simulation.details.clone(),
+            None => Details::named(UNTITLED),
         };
         Autosave {
             id,
-            name,
-            description,
+            details,
             last_edit: None,
         }
     }
 
     pub fn meta(&self, library: &Library, app: &str) -> Meta {
-        let (name, description) = match library.get(&self.id) {
-            Some(simulation) => (&simulation.name, &simulation.description),
-            None => (&self.name, &self.description),
+        let details = match library.get(&self.id) {
+            Some(simulation) => &simulation.details,
+            None => &self.details,
         };
-        Meta {
-            name: name.clone(),
-            description: description.clone(),
-            app: app.to_owned(),
-        }
+        Meta::of(details, app)
     }
 
     pub fn edited(&mut self, now: Seconds) {
@@ -329,8 +329,7 @@ impl Autosave {
     fn simulation(&self, bytes: Vec<u8>) -> SavedSimulation {
         SavedSimulation {
             id: self.id.clone(),
-            name: self.name.clone(),
-            description: self.description.clone(),
+            details: self.details.clone(),
             modified: Utc::now(),
             bytes,
         }
@@ -344,11 +343,11 @@ mod tests {
     #[test]
     fn names_stay_unique_regardless_of_case() {
         let mut library = Library::default();
-        let first = library.create("Leaky", "", vec![]);
-        let second = library.create("leaky", "", vec![]);
-        let third = library.create("Leaky", "", vec![]);
+        let first = library.create(Details::named("Leaky"), vec![]);
+        let second = library.create(Details::named("leaky"), vec![]);
+        let third = library.create(Details::named("Leaky"), vec![]);
         let names: Vec<&str> = [&first, &second, &third]
-            .map(|id| library.get(id).unwrap().name.as_str())
+            .map(|id| library.get(id).unwrap().details.name.as_str())
             .to_vec();
         assert_eq!(names, ["Leaky", "leaky 2", "Leaky 3"]);
     }
@@ -356,21 +355,21 @@ mod tests {
     #[test]
     fn renaming_keeps_names_unique_and_ignores_blank_names() {
         let mut library = Library::default();
-        library.create("Leaky", "", vec![]);
-        let other = library.create("Circuit", "", vec![]);
-        library.edit_details(&other, "Leaky", "");
-        assert_eq!(library.get(&other).unwrap().name, "Leaky 2");
-        library.edit_details(&other, "  ", "");
-        assert_eq!(library.get(&other).unwrap().name, "Leaky 2");
-        library.edit_details(&other, "Leaky 2", "");
-        assert_eq!(library.get(&other).unwrap().name, "Leaky 2");
+        library.create(Details::named("Leaky"), vec![]);
+        let other = library.create(Details::named("Circuit"), vec![]);
+        library.edit_details(&other, &Details::named("Leaky"));
+        assert_eq!(library.get(&other).unwrap().details.name, "Leaky 2");
+        library.edit_details(&other, &Details::named("  "));
+        assert_eq!(library.get(&other).unwrap().details.name, "Leaky 2");
+        library.edit_details(&other, &Details::named("Leaky 2"));
+        assert_eq!(library.get(&other).unwrap().details.name, "Leaky 2");
     }
 
     #[test]
     fn newest_first() {
         let mut library = Library::default();
-        let older = library.create("Older", "", vec![]);
-        let newer = library.create("Newer", "", vec![]);
+        let older = library.create(Details::named("Older"), vec![]);
+        let newer = library.create(Details::named("Newer"), vec![]);
         for simulation in &mut library.simulations {
             simulation.modified = DateTime::UNIX_EPOCH;
             if simulation.id == newer {
@@ -389,9 +388,9 @@ mod tests {
     #[test]
     fn every_change_bumps_the_revision() {
         let mut library = Library::default();
-        let id = library.create("Leaky", "", vec![]);
+        let id = library.create(Details::named("Leaky"), vec![]);
         Autosave::saved(&library, id.clone()).save(&mut library, vec![1]);
-        library.edit_details(&id, "Renamed", "");
+        library.edit_details(&id, &Details::named("Renamed"));
         library.delete(&id);
         assert_eq!(library.revision(), 4);
         assert!(library.simulations().is_empty());
@@ -400,11 +399,10 @@ mod tests {
     #[test]
     fn saving_updates_a_known_simulation_or_adds_it_under_a_unique_name() {
         let mut library = Library::default();
-        let id = library.create("Leaky", "", vec![1]);
+        let id = library.create(Details::named("Leaky"), vec![1]);
         let simulation = |id: &str, bytes: Vec<u8>| SavedSimulation {
             id: id.to_owned(),
-            name: "Leaky".to_owned(),
-            description: String::new(),
+            details: Details::named("Leaky"),
             modified: Utc::now(),
             bytes,
         };
@@ -412,7 +410,7 @@ mod tests {
         library.save(simulation("unsaved", vec![3]));
         let saved = |id: &str| {
             let simulation = library.get(id).unwrap();
-            (simulation.name.as_str(), &simulation.bytes[..])
+            (simulation.details.name.as_str(), &simulation.bytes[..])
         };
         assert_eq!(saved(&id), ("Leaky", &[2][..]));
         assert_eq!(saved("unsaved"), ("Leaky 2", &[3][..]));
@@ -421,7 +419,7 @@ mod tests {
     #[test]
     fn a_copy_is_saved_on_its_first_edit_and_updated_after_that() {
         let mut library = Library::default();
-        let mut autosave = Autosave::copy_of("Leaky", "");
+        let mut autosave = Autosave::copy_of(Details::named("Leaky"));
         assert!(!autosave.is_due(Seconds(10.0)));
 
         autosave.edited(Seconds(1.0));
@@ -430,7 +428,7 @@ mod tests {
         autosave.save(&mut library, vec![1]);
         assert!(!autosave.has_unsaved_edits());
         let id = autosave.id.clone();
-        assert_eq!(library.get(&id).unwrap().name, "Leaky");
+        assert_eq!(library.get(&id).unwrap().details.name, "Leaky");
 
         autosave.edited(Seconds(3.0));
         autosave.save(&mut library, vec![2]);
@@ -441,7 +439,7 @@ mod tests {
     #[test]
     fn a_copy_is_in_the_library_only_once_it_has_been_saved() {
         let mut library = Library::default();
-        let mut copy = Autosave::copy_of("Leaky", "");
+        let mut copy = Autosave::copy_of(Details::named("Leaky"));
         assert!(!copy.is_in(&library));
 
         copy.edited(Seconds(0.0));
@@ -453,7 +451,7 @@ mod tests {
     #[test]
     fn a_deleted_simulation_comes_back_when_edited_again() {
         let mut library = Library::default();
-        let id = library.create("Leaky", "", vec![1]);
+        let id = library.create(Details::named("Leaky"), vec![1]);
         let mut autosave = Autosave::saved(&library, id.clone());
         library.delete(&id);
 
@@ -461,7 +459,7 @@ mod tests {
         autosave.save(&mut library, vec![2]);
         let restored = library.get(&id).unwrap();
         assert_eq!(
-            (restored.name.as_str(), &restored.bytes[..]),
+            (restored.details.name.as_str(), &restored.bytes[..]),
             ("Leaky", &[2][..])
         );
     }
@@ -484,8 +482,7 @@ mod tests {
     fn read(name: &str, bytes: Vec<u8>) -> SavedSimulation {
         SavedSimulation {
             id: new_id(),
-            name: name.to_owned(),
-            description: String::new(),
+            details: Details::named(name),
             modified: Utc::now(),
             bytes,
         }
@@ -505,7 +502,7 @@ mod tests {
         let details: Vec<(&str, &str)> = library
             .simulations()
             .iter()
-            .map(|s| (s.name.as_str(), s.description.as_str()))
+            .map(|s| (s.details.name.as_str(), s.details.description.as_str()))
             .collect();
         assert_eq!(
             details,
@@ -525,7 +522,7 @@ mod tests {
         let names: Vec<&str> = library
             .simulations()
             .iter()
-            .map(|s| s.name.as_str())
+            .map(|s| s.details.name.as_str())
             .collect();
         assert_eq!(names, ["Leaky", "Leaky 2"]);
     }
@@ -533,10 +530,16 @@ mod tests {
     #[test]
     fn saving_writes_the_name_the_library_gave_into_the_file() {
         let mut library = Library::default();
-        library.create("Leaky", "", file("Leaky", ""));
-        let second = library.create("Leaky", "Leaks.", file("Leaky", "Leaks."));
+        library.create(Details::named("Leaky"), file("Leaky", ""));
+        let second = library.create(
+            Details {
+                name: "Leaky".to_owned(),
+                description: "Leaks.".to_owned(),
+            },
+            file("Leaky", "Leaks."),
+        );
         let saved = library.get(&second).unwrap();
-        assert_eq!(saved.name, "Leaky 2");
+        assert_eq!(saved.details.name, "Leaky 2");
         assert_eq!(
             details(&saved.bytes),
             ("Leaky 2".to_owned(), "Leaks.".to_owned())
@@ -547,10 +550,16 @@ mod tests {
     #[test]
     fn editing_the_details_rewrites_the_file() {
         let mut library = Library::default();
-        let id = library.create("Leaky", "", file("Leaky", ""));
-        library.edit_details(&id, "Renamed", "  Leaks slowly.  ");
+        let id = library.create(Details::named("Leaky"), file("Leaky", ""));
+        library.edit_details(
+            &id,
+            &Details {
+                name: "Renamed".to_owned(),
+                description: "  Leaks slowly.  ".to_owned(),
+            },
+        );
         let edited = library.get(&id).unwrap();
-        assert_eq!(edited.description, "Leaks slowly.");
+        assert_eq!(edited.details.description, "Leaks slowly.");
         assert_eq!(
             details(&edited.bytes),
             ("Renamed".to_owned(), "Leaks slowly.".to_owned())
@@ -560,11 +569,20 @@ mod tests {
     #[test]
     fn a_blank_name_keeps_the_name_but_takes_the_description() {
         let mut library = Library::default();
-        let id = library.create("Leaky", "", file("Leaky", ""));
-        library.edit_details(&id, " ", "Leaks.");
+        let id = library.create(Details::named("Leaky"), file("Leaky", ""));
+        library.edit_details(
+            &id,
+            &Details {
+                name: " ".to_owned(),
+                description: "Leaks.".to_owned(),
+            },
+        );
         let edited = library.get(&id).unwrap();
         assert_eq!(
-            (edited.name.as_str(), edited.description.as_str()),
+            (
+                edited.details.name.as_str(),
+                edited.details.description.as_str()
+            ),
             ("Leaky", "Leaks.")
         );
     }
@@ -572,10 +590,16 @@ mod tests {
     #[test]
     fn descriptions_are_bounded() {
         let mut library = Library::default();
-        let id = library.create("Leaky", "", file("Leaky", ""));
-        library.edit_details(&id, "Leaky", &"a".repeat(2 * LONGEST_DESCRIPTION));
+        let id = library.create(Details::named("Leaky"), file("Leaky", ""));
+        library.edit_details(
+            &id,
+            &Details {
+                name: "Leaky".to_owned(),
+                description: "a".repeat(2 * LONGEST_DESCRIPTION),
+            },
+        );
         assert_eq!(
-            library.get(&id).unwrap().description.len(),
+            library.get(&id).unwrap().details.description.len(),
             LONGEST_DESCRIPTION
         );
     }
@@ -583,16 +607,25 @@ mod tests {
     #[test]
     fn autosaves_keep_the_details_given_in_the_library() {
         let mut library = Library::default();
-        let mut autosave = Autosave::copy_of("1. Spikes", "Press the touch sensor.");
+        let mut autosave = Autosave::copy_of(Details {
+            name: "1. Spikes".to_owned(),
+            description: "Press the touch sensor.".to_owned(),
+        });
         autosave.edited(Seconds(0.0));
         autosave.save(&mut library, file("1. Spikes", "Press the touch sensor."));
         let id = autosave.id.clone();
         assert_eq!(
-            library.get(&id).unwrap().description,
+            library.get(&id).unwrap().details.description,
             "Press the touch sensor."
         );
 
-        library.edit_details(&id, "My spikes", "Mine now.");
+        library.edit_details(
+            &id,
+            &Details {
+                name: "My spikes".to_owned(),
+                description: "Mine now.".to_owned(),
+            },
+        );
         let meta = autosave.meta(&library, "2.1.0");
         assert_eq!(
             (

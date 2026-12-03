@@ -22,6 +22,7 @@ use crate::gui::text_field::{show_keyboard_on_tap, Lines};
 use crate::library::{Library, SavedSimulation};
 use crate::links;
 use crate::rendering::Theme;
+use crate::serialization::Details;
 use dialogs::Dialogs;
 use preview::Preview;
 
@@ -165,8 +166,7 @@ struct ExampleCard {
 
 struct SavedCard {
     id: String,
-    name: String,
-    description: String,
+    details: Details,
     modified: DateTime<Utc>,
     preview: Result<Preview, Unopenable>,
 }
@@ -190,8 +190,7 @@ impl SavedCard {
         };
         SavedCard {
             id: simulation.id.clone(),
-            name: simulation.name.clone(),
-            description: simulation.description.clone(),
+            details: simulation.details.clone(),
             modified: simulation.modified,
             preview,
         }
@@ -371,8 +370,7 @@ impl LandingScreen {
                 });
                 match unchanged {
                     Some(index) => SavedCard {
-                        name: simulation.name.clone(),
-                        description: simulation.description.clone(),
+                        details: simulation.details.clone(),
                         ..previous.swap_remove(index)
                     },
                     None => SavedCard::new(simulation),
@@ -518,7 +516,9 @@ impl LandingScreen {
                 let card = &self.saved[index];
                 let (description, description_rows) = match &card.preview {
                     Err(Unopenable::Damaged(error)) => (error.clone(), 1),
-                    _ if !card.description.is_empty() => (card.description.clone(), rows),
+                    _ if !card.details.description.is_empty() => {
+                        (card.details.description.clone(), rows)
+                    }
                     _ => (
                         edited(
                             card.modified.with_timezone(&Local).naive_local(),
@@ -527,7 +527,7 @@ impl LandingScreen {
                         1,
                     ),
                 };
-                (card.name.clone(), description, description_rows)
+                (card.details.name.clone(), description, description_rows)
             }
             Card::Example { category, index } => {
                 let example = self.examples_by_category[category][index].example;
@@ -703,11 +703,11 @@ impl LandingScreen {
         match action {
             Some(CardAction::Rename(index)) => {
                 let card = &self.saved[index];
-                self.dialogs.rename(&card.id, &card.name, &card.description);
+                self.dialogs.rename(&card.id, &card.details);
             }
             Some(CardAction::Delete(index)) => {
                 let card = &self.saved[index];
-                self.dialogs.delete(&card.id, &card.name);
+                self.dialogs.delete(&card.id, &card.details.name);
             }
             None => {}
         }
@@ -1122,7 +1122,7 @@ mod tests {
                 &crate::serialization::Meta::default(),
             )
             .unwrap();
-            library.create(name, "", bytes);
+            library.create(Details::named(name), bytes);
         }
         library
     }
@@ -1498,7 +1498,7 @@ mod tests {
         let saved = &library.simulations()[0];
         let opened = as_saved(&world, time, speed);
         assert_eq!(
-            crate::serialization::with_details(&opened, &saved.name, &saved.description),
+            crate::serialization::with_details(&opened, &saved.details),
             Some(saved.bytes.clone()),
             "the simulation did not open as it was saved"
         );
@@ -1511,7 +1511,7 @@ mod tests {
         let mut landing = LandingScreen::new(false);
         run_with(&context, &mut landing, &mut library, vec![]);
         let id = library.simulations()[0].id.clone();
-        library.edit_details(&id, "Renamed", "");
+        library.edit_details(&id, &Details::named("Renamed"));
         let other = library.simulations()[1].id.clone();
         library.delete(&other);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
@@ -1617,7 +1617,7 @@ mod tests {
             modifiers: Default::default(),
         };
         run_with(&context, &mut landing, &mut library, vec![enter]);
-        assert_eq!(library.simulations()[0].name, "Mine too");
+        assert_eq!(library.simulations()[0].details.name, "Mine too");
         assert!(!landing.dialogs.is_open());
     }
 
@@ -1683,7 +1683,10 @@ mod tests {
 
         let saved = &library.simulations()[0];
         assert_eq!(
-            (saved.name.as_str(), saved.description.as_str()),
+            (
+                saved.details.name.as_str(),
+                saved.details.description.as_str()
+            ),
             ("Mine", "Leaks slowly.")
         );
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
@@ -1699,7 +1702,7 @@ mod tests {
         let mut library = Library::default();
         let mut future = b"neuronify".to_vec();
         future.extend_from_slice(&(crate::serialization::CONTAINER_VERSION + 1).to_le_bytes());
-        library.create("Future", "", future);
+        library.create(Details::named("Future"), future);
         let mut landing = LandingScreen::new(false);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         assert!(text_position(&output, "Future").is_some());
@@ -1712,7 +1715,13 @@ mod tests {
         let mut library = Library::default();
         let newer = include_bytes!("../tests/save_files/from_a_newer_neuronify.neuronify");
         let meta = crate::serialization::meta(newer).unwrap();
-        library.create(&meta.name, &meta.description, newer.to_vec());
+        library.create(
+            Details {
+                name: meta.name.clone(),
+                description: meta.description.clone(),
+            },
+            newer.to_vec(),
+        );
         let mut landing = LandingScreen::new(false);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         assert!(text_position(&output, "Grid cells").is_some());

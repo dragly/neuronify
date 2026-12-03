@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use super::SavedSimulation;
+use crate::serialization::Details;
 
 const EXTENSION: &str = ".neuronify";
 const ESCAPED: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*', '%'];
@@ -69,7 +70,7 @@ impl Store {
     pub fn write(&mut self, simulation: &SavedSimulation) -> Result<(), String> {
         let path = match self.files.get(&simulation.id) {
             Some(path) => path.clone(),
-            None => self.free_path(&simulation.name, &simulation.id),
+            None => self.free_path(&simulation.details.name, &simulation.id),
         };
         std::fs::create_dir_all(&self.directory)
             .and_then(|()| std::fs::write(&path, &simulation.bytes))
@@ -83,11 +84,11 @@ impl Store {
             Some(path) => path.clone(),
             None => self.path(old_name),
         };
-        let wanted = self.path(&simulation.name);
+        let wanted = self.path(&simulation.details.name);
         let to = if self.is_free(&wanted, &simulation.id) || is_same_file(&wanted, &from) {
             wanted
         } else {
-            self.free_path(&simulation.name, &simulation.id)
+            self.free_path(&simulation.details.name, &simulation.id)
         };
         std::fs::rename(&from, &to).map_err(|error| {
             format!(
@@ -104,7 +105,7 @@ impl Store {
     pub fn delete(&mut self, simulation: &SavedSimulation) {
         let path = match self.files.remove(&simulation.id) {
             Some(path) => path,
-            None => self.path(&simulation.name),
+            None => self.path(&simulation.details.name),
         };
         if let Err(error) = std::fs::remove_file(&path) {
             log::error!("Could not delete {}: {error}", path.display());
@@ -152,8 +153,7 @@ fn read(path: &Path, name: String) -> std::io::Result<SavedSimulation> {
     let modified = std::fs::metadata(path)?.modified()?;
     Ok(SavedSimulation {
         id: format!("{:016x}", rand::random::<u64>()),
-        name,
-        description: String::new(),
+        details: Details::named(&name),
         modified: DateTime::<Utc>::from(modified),
         bytes: std::fs::read(path)?,
     })
@@ -268,8 +268,8 @@ mod tests {
     #[test]
     fn the_longest_name_still_makes_a_file_name_most_file_systems_allow() {
         let mut library = Library::default();
-        let id = library.create(&"\u{1F9E0}".repeat(300), "", Vec::new());
-        let name = &library.get(&id).unwrap().name;
+        let id = library.create(Details::named(&"\u{1F9E0}".repeat(300)), Vec::new());
+        let name = &library.get(&id).unwrap().details.name;
         assert!(file_name(&format!("{name} 999")).len() <= 255);
     }
 
@@ -277,12 +277,12 @@ mod tests {
     fn a_failed_rename_keeps_the_old_name_and_says_why() {
         let directory = TemporaryDirectory::new("rename");
         let mut library = Library::in_folder(Store::new(directory.0.clone()));
-        let id = library.create("Leaky", "", vec![1]);
+        let id = library.create(Details::named("Leaky"), vec![1]);
         std::fs::remove_file(directory.0.join(file_name("Leaky"))).unwrap();
 
-        library.edit_details(&id, "Renamed", "");
+        library.edit_details(&id, &Details::named("Renamed"));
 
-        assert_eq!(library.get(&id).unwrap().name, "Leaky");
+        assert_eq!(library.get(&id).unwrap().details.name, "Leaky");
         assert!(library
             .take_problem()
             .is_some_and(|problem| problem.contains("rename")));
@@ -294,7 +294,7 @@ mod tests {
         std::fs::write(&directory.0, b"not a folder").unwrap();
         let mut library = Library::in_folder(Store::new(directory.0.clone()));
 
-        library.create("Leaky", "", vec![1]);
+        library.create(Details::named("Leaky"), vec![1]);
 
         assert!(library
             .take_problem()
@@ -305,18 +305,18 @@ mod tests {
     fn simulations_survive_a_restart() {
         let directory = TemporaryDirectory::new("restart");
         let mut library = Library::in_folder(Store::new(directory.0.clone()));
-        let kept = library.create("Tutorial 1: Intro", "", vec![1, 2, 3]);
-        let renamed = library.create("Leaky", "", vec![4]);
-        let deleted = library.create("Burst", "", vec![5]);
+        let kept = library.create(Details::named("Tutorial 1: Intro"), vec![1, 2, 3]);
+        let renamed = library.create(Details::named("Leaky"), vec![4]);
+        let deleted = library.create(Details::named("Burst"), vec![5]);
         Autosave::saved(&library, kept).save(&mut library, vec![6, 7]);
-        library.edit_details(&renamed, "Renamed", "");
+        library.edit_details(&renamed, &Details::named("Renamed"));
         library.delete(&deleted);
 
         let reopened = Library::in_folder(Store::new(directory.0.clone()));
         let mut saved: Vec<(&str, &[u8])> = reopened
             .simulations()
             .iter()
-            .map(|s| (s.name.as_str(), &s.bytes[..]))
+            .map(|s| (s.details.name.as_str(), &s.bytes[..]))
             .collect();
         saved.sort();
         assert_eq!(
@@ -352,7 +352,7 @@ mod tests {
     fn a_file_renamed_by_hand_keeps_its_name_and_its_file() {
         let directory = TemporaryDirectory::new("by-hand");
         let mut library = Library::in_folder(Store::new(directory.0.clone()));
-        library.create("Leaky", "", file("Leaky"));
+        library.create(Details::named("Leaky"), file("Leaky"));
         std::fs::rename(
             directory.0.join("Leaky.neuronify"),
             directory.0.join("Mine.neuronify"),
@@ -361,7 +361,7 @@ mod tests {
 
         let mut reopened = Library::in_folder(Store::new(directory.0.clone()));
         let simulation = reopened.simulations()[0].clone();
-        assert_eq!(simulation.name, "Leaky");
+        assert_eq!(simulation.details.name, "Leaky");
         Autosave::saved(&reopened, simulation.id).save(&mut reopened, file("Leaky"));
 
         assert_eq!(files_in(&directory.0), ["Mine.neuronify"]);
@@ -374,9 +374,9 @@ mod tests {
         std::fs::write(directory.0.join("Other.neuronify"), file("Leaky")).unwrap();
         let mut library = Library::in_folder(Store::new(directory.0.clone()));
 
-        library.create("Other", "", file("Other"));
-        let renamed = library.create("Burst", "", file("Burst"));
-        library.edit_details(&renamed, "other ", "");
+        library.create(Details::named("Other"), file("Other"));
+        let renamed = library.create(Details::named("Burst"), file("Burst"));
+        library.edit_details(&renamed, &Details::named("other "));
 
         assert_eq!(
             files_in(&directory.0),
@@ -390,7 +390,7 @@ mod tests {
         let mut names: Vec<&str> = reopened
             .simulations()
             .iter()
-            .map(|s| s.name.as_str())
+            .map(|s| s.details.name.as_str())
             .collect();
         names.sort();
         assert_eq!(names, ["Leaky", "Other", "other 2"]);
@@ -400,13 +400,22 @@ mod tests {
     fn changing_only_the_case_of_a_name_renames_the_file() {
         let directory = TemporaryDirectory::new("case");
         let mut library = Library::in_folder(Store::new(directory.0.clone()));
-        let id = library.create("Leaky", "", file("Leaky"));
-        library.edit_details(&id, "leaky", "Leaks.");
+        let id = library.create(Details::named("Leaky"), file("Leaky"));
+        library.edit_details(
+            &id,
+            &Details {
+                name: "leaky".to_owned(),
+                description: "Leaks.".to_owned(),
+            },
+        );
         assert_eq!(files_in(&directory.0), ["leaky.neuronify"]);
         let reopened = Library::in_folder(Store::new(directory.0.clone()));
         let simulation = &reopened.simulations()[0];
         assert_eq!(
-            (simulation.name.as_str(), simulation.description.as_str()),
+            (
+                simulation.details.name.as_str(),
+                simulation.details.description.as_str()
+            ),
             ("leaky", "Leaks.")
         );
     }

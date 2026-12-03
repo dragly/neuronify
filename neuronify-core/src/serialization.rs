@@ -129,11 +129,36 @@ pub struct SavedWorld {
     pub speed: f64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Details {
+    pub name: String,
+    pub description: String,
+}
+
+impl Details {
+    pub fn named(name: &str) -> Details {
+        Details {
+            name: name.to_owned(),
+            description: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meta {
     pub name: String,
     pub description: String,
     pub app: String,
+}
+
+impl Meta {
+    pub fn of(details: &Details, app: &str) -> Meta {
+        Meta {
+            name: details.name.clone(),
+            description: details.description.clone(),
+            app: app.to_owned(),
+        }
+    }
 }
 
 enum Contents<'a> {
@@ -214,10 +239,10 @@ pub fn is_too_new(bytes: &[u8]) -> bool {
     }
 }
 
-pub fn with_details(bytes: &[u8], name: &str, description: &str) -> Option<Vec<u8>> {
+pub fn with_details(bytes: &[u8], details: &Details) -> Option<Vec<u8>> {
     let meta = Meta {
-        name: name.to_owned(),
-        description: description.to_owned(),
+        name: details.name.clone(),
+        description: details.description.clone(),
         app: meta(bytes).map(|meta| meta.app).unwrap_or_default(),
     };
     let meta = postcard::to_stdvec(&meta).ok()?;
@@ -617,7 +642,7 @@ mod tests {
         assert!(load(&bytes).is_err_and(|e| e == TOO_NEW));
         assert!(is_too_new(&bytes));
         assert_eq!(meta(&bytes), None);
-        assert_eq!(with_details(&bytes, "Renamed", ""), None);
+        assert_eq!(with_details(&bytes, &Details::named("Renamed")), None);
     }
 
     #[test]
@@ -706,7 +731,14 @@ mod tests {
             bytes: &meta_bytes,
         };
         let bytes = write_parts(&[meta_part, thumbnail, world]).unwrap();
-        let renamed = with_details(&bytes, "Renamed", "Described.").unwrap();
+        let renamed = with_details(
+            &bytes,
+            &Details {
+                name: "Renamed".to_owned(),
+                description: "Described.".to_owned(),
+            },
+        )
+        .unwrap();
         assert_eq!(
             meta(&renamed),
             Some(Meta {
@@ -726,7 +758,14 @@ mod tests {
             include_bytes!("serialization/fixtures/v14.neuronify"),
             include_bytes!("serialization/fixtures/v18.neuronify"),
         ] {
-            let renamed = with_details(original, "Renamed", "Described.").unwrap();
+            let renamed = with_details(
+                original,
+                &Details {
+                    name: "Renamed".to_owned(),
+                    description: "Described.".to_owned(),
+                },
+            )
+            .unwrap();
             let meta = meta(&renamed).unwrap();
             assert_eq!((meta.name.as_str(), meta.app.as_str()), ("Renamed", ""));
             let (before, after) = (load(original).unwrap(), load(&renamed).unwrap());
