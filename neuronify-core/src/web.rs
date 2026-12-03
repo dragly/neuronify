@@ -60,8 +60,12 @@ struct Typed {
 pub struct LoadedFile {
     pub name: String,
     pub bytes: Vec<u8>,
-    pub picked: bool,
-    pub url: Option<String>,
+    pub source: Source,
+}
+
+pub enum Source {
+    Picked,
+    Fetched { url: Option<String> },
 }
 
 thread_local! {
@@ -92,8 +96,9 @@ pub fn fetch_requested_file() -> bool {
             .map(|bytes| LoadedFile {
                 name: name_in(&url),
                 bytes,
-                picked: false,
-                url: absolute(&url),
+                source: Source::Fetched {
+                    url: absolute(&url),
+                },
             })
             .map_err(|e| {
                 // fetch rejects with a TypeError, while fetch_bytes rejects with a string
@@ -125,8 +130,7 @@ pub fn fetch_beside(origin: &str, name: &str) -> bool {
                 let file = LoadedFile {
                     name: name_in(&url),
                     bytes,
-                    picked: false,
-                    url: Some(url),
+                    source: Source::Fetched { url: Some(url) },
                 };
                 LOADED.with(|loaded| *loaded.borrow_mut() = Some(Ok(file)));
             }
@@ -177,8 +181,7 @@ pub fn pick_file() -> Result<(), JsValue> {
                 .map(|buffer| LoadedFile {
                     name: stem(&file.name()).to_owned(),
                     bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
-                    picked: true,
-                    url: None,
+                    source: Source::Picked,
                 })
                 .map_err(|error| format!("Could not read {}: {error:?}", file.name()));
             LOADED.with(|loaded| *loaded.borrow_mut() = Some(result));
