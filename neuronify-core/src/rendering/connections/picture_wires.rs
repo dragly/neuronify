@@ -81,8 +81,8 @@ impl Square {
         }
     }
 
-    fn port(&self, side: Side, along: f32) -> Vec3 {
-        self.center + side.normal() * self.half + side.along() * along
+    fn port(&self, port: Port) -> Vec3 {
+        self.center + port.side.normal() * self.half + port.side.along() * port.along
     }
 
     fn reach(&self, axis: Vec3) -> (f32, f32) {
@@ -103,11 +103,72 @@ struct Link {
     field: Square,
 }
 
+impl Link {
+    fn square(&self, end: End) -> Square {
+        match end {
+            End::Picture => self.picture,
+            End::Field => self.field,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Picture,
+    Field,
+}
+
+impl End {
+    fn other(self) -> End {
+        match self {
+            End::Picture => End::Field,
+            End::Field => End::Picture,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sides {
+    picture: Side,
+    field: Side,
+}
+
+#[derive(Clone, Copy)]
+struct Port {
+    side: Side,
+    along: f32,
+}
+
 #[derive(Clone, Copy)]
 struct Plan {
     link: usize,
-    sides: (Side, Side),
-    along: (f32, f32),
+    picture: Port,
+    field: Port,
+}
+
+impl Plan {
+    fn port(&self, end: End) -> Port {
+        match end {
+            End::Picture => self.picture,
+            End::Field => self.field,
+        }
+    }
+
+    fn port_mut(&mut self, end: End) -> &mut Port {
+        match end {
+            End::Picture => &mut self.picture,
+            End::Field => &mut self.field,
+        }
+    }
+}
+
+struct Crowded {
+    toward: f32,
+    connection: Entity,
+    plan: usize,
+    end: End,
+    along: f32,
+    half: f32,
 }
 
 pub fn picture_wire_points(world: &World) -> BTreeMap<Entity, Vec<Vec3>> {
@@ -148,11 +209,7 @@ pub fn picture_wire_corners(world: &World) -> BTreeMap<Entity, Vec<Vec3>> {
         let best = side_options(link)
             .into_iter()
             .map(|sides| {
-                let plan = Plan {
-                    link: index,
-                    sides,
-                    along: wanted(link, sides),
-                };
+                let plan = wanted(index, link, sides);
                 let path = route(link, &plan, LANE_GAP, Shape::StraightFirst, &neurons);
                 (plan, own_cost(&path, link, &frames, &neurons))
             })
@@ -212,13 +269,11 @@ fn frames(world: &World) -> Vec<(Entity, Frame)> {
     frames
 }
 
-fn side_options(link: &Link) -> Vec<(Side, Side)> {
+fn side_options(link: &Link) -> Vec<Sides> {
     let (picture, field) = (&link.picture, &link.field);
-    let facing = |out: Vec3, into: Vec3| {
-        (
-            Side::facing(picture, field, out),
-            Side::facing(field, picture, into),
-        )
+    let facing = |out: Vec3, into: Vec3| Sides {
+        picture: Side::facing(picture, field, out),
+        field: Side::facing(field, picture, into),
     };
     match (
         picture.gap(field, Vec3::X) > 0.0,
@@ -231,14 +286,25 @@ fn side_options(link: &Link) -> Vec<(Side, Side)> {
     }
 }
 
-fn wanted(link: &Link, (from, to): (Side, Side)) -> (f32, f32) {
+fn wanted(index: usize, link: &Link, sides: Sides) -> Plan {
     let (picture, field) = (&link.picture, &link.field);
-    let axis = from.along();
+    let axis = sides.picture.along();
     let middle = |square: &Square| square.center.dot(axis);
+    let plan = |picture_along: f32, field_along: f32| Plan {
+        link: index,
+        picture: Port {
+            side: sides.picture,
+            along: picture_along,
+        },
+        field: Port {
+            side: sides.field,
+            along: field_along,
+        },
+    };
     let (low, high) = picture.reach(axis);
-    if to.along() != axis {
+    if sides.field.along() != axis {
         let at = middle(field).clamp(low + PORT_MARGIN, high - PORT_MARGIN);
-        return (at - middle(picture), 0.0);
+        return plan(at - middle(picture), 0.0);
     }
     let (field_low, field_high) = field.reach(axis);
     let (shared_low, shared_high) = (low.max(field_low), high.min(field_high));
@@ -247,55 +313,53 @@ fn wanted(link: &Link, (from, to): (Side, Side)) -> (f32, f32) {
     } else {
         (shared_low + shared_high) * 0.5
     };
-    (at - middle(picture), at - middle(field))
+    plan(at - middle(picture), at - middle(field))
 }
 
 fn spread(plans: &mut [Plan], links: &[Link]) {
-    let mut groups: BTreeMap<(Entity, Side), Vec<(usize, bool)>> = BTreeMap::new();
+    let mut groups: BTreeMap<(Entity, Side), Vec<(usize, End)>> = BTreeMap::new();
     for (index, plan) in plans.iter().enumerate() {
         let link = &links[plan.link];
-        groups
-            .entry((link.picture.entity, plan.sides.0))
-            .or_default()
-            .push((index, true));
-        groups
-            .entry((link.field.entity, plan.sides.1))
-            .or_default()
-            .push((index, false));
+        for end in [End::Picture, End::Field] {
+            groups
+                .entry((link.square(end).entity, plan.port(end).side))
+                .or_default()
+                .push((index, end));
+        }
     }
     for ((_, side), ends) in groups {
         if ends.len() < 2 {
             continue;
         }
-        let mut keyed: Vec<(f32, Entity, usize, bool, f32, f32)> = ends
+        let mut crowded: Vec<Crowded> = ends
             .into_iter()
-            .map(|(index, on_picture)| {
+            .map(|(index, end)| {
                 let plan = &plans[index];
                 let link = &links[plan.link];
-                let (square, along, other) = if on_picture {
-                    let other = link.field.port(plan.sides.1, plan.along.1);
-                    (link.picture, plan.along.0, other)
-                } else {
-                    let other = link.picture.port(plan.sides.0, plan.along.0);
-                    (link.field, plan.along.1, other)
-                };
-                let toward = other - square.port(side, 0.0);
-                let key = toward.dot(side.along()).atan2(toward.dot(side.normal()));
-                (key, link.connection, index, on_picture, along, square.half)
+                let square = link.square(end);
+                let other = link.square(end.other()).port(plan.port(end.other()));
+                let toward = other - square.port(Port { side, along: 0.0 });
+                Crowded {
+                    toward: toward.dot(side.along()).atan2(toward.dot(side.normal())),
+                    connection: link.connection,
+                    plan: index,
+                    end,
+                    along: plan.port(end).along,
+                    half: square.half,
+                }
             })
             .collect();
-        keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let room = (keyed[0].5 - PORT_MARGIN).max(0.0);
-        let wanted: Vec<f32> = keyed.iter().map(|end| end.4).collect();
+        crowded.sort_by(|a, b| {
+            a.toward
+                .total_cmp(&b.toward)
+                .then(a.connection.cmp(&b.connection))
+        });
+        let room = (crowded[0].half - PORT_MARGIN).max(0.0);
+        let wanted: Vec<f32> = crowded.iter().map(|end| end.along).collect();
         let low = wanted.iter().copied().fold(-room, f32::min);
         let high = wanted.iter().copied().fold(room, f32::max);
-        for (end, along) in keyed.iter().zip(spaced(&wanted, low, high)) {
-            let plan = &mut plans[end.2];
-            if end.3 {
-                plan.along.0 = along;
-            } else {
-                plan.along.1 = along;
-            }
+        for (end, along) in crowded.iter().zip(spaced(&wanted, low, high)) {
+            plans[end.plan].port_mut(end.end).along = along;
         }
     }
 }
@@ -326,12 +390,11 @@ fn stubs(plans: &[Plan], links: &[Link]) -> Vec<f32> {
     let mut groups: BTreeMap<(Entity, Side, bool), Vec<(f32, usize)>> = BTreeMap::new();
     for (index, plan) in plans.iter().enumerate() {
         let link = &links[plan.link];
-        let (from, to) = plan.sides;
-        let offset = (link.field.port(to, plan.along.1) - link.picture.port(from, plan.along.0))
-            .dot(from.along());
+        let offset = (link.field.port(plan.field) - link.picture.port(plan.picture))
+            .dot(plan.picture.side.along());
         if offset.abs() > SETTLED {
             groups
-                .entry((link.picture.entity, from, offset > 0.0))
+                .entry((link.picture.entity, plan.picture.side, offset > 0.0))
                 .or_default()
                 .push((offset.abs(), index));
         }
@@ -350,9 +413,9 @@ fn stubs(plans: &[Plan], links: &[Link]) -> Vec<f32> {
 }
 
 fn route(link: &Link, plan: &Plan, stub: f32, shape: Shape, neurons: &[Vec3]) -> Vec<Vec3> {
-    let (from, to) = plan.sides;
-    let start = link.picture.port(from, plan.along.0);
-    let end = link.field.port(to, plan.along.1);
+    let (from, to) = (plan.picture.side, plan.field.side);
+    let start = link.picture.port(plan.picture);
+    let end = link.field.port(plan.field);
     let ahead = (end - start).dot(from.normal()).max(0.0);
     let back = (start - end).dot(to.normal()).max(0.0);
     let (out, into) = if from.along() == to.along() {
