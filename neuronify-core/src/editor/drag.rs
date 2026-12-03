@@ -43,9 +43,10 @@ impl Drag {
             Ok(mut dragged) if dragged.position != target => dragged.position = target,
             _ => return,
         }
-        for (follower, moved) in self.pose.move_to(planar(target)) {
-            recording.edit(world, follower);
-            if let Ok(mut position) = world.get::<&mut Position>(follower) {
+        for follower in self.pose.move_to(planar(target)) {
+            recording.edit(world, follower.entity);
+            if let Ok(mut position) = world.get::<&mut Position>(follower.entity) {
+                let moved = follower.moved;
                 position.position += Vec3::new(moved.x as f32, 0.0, moved.y as f32);
             }
         }
@@ -75,8 +76,8 @@ impl Drag {
         self.stretching_chains = reached
             .links
             .iter()
-            .filter(|&&(_, a, b)| (follows[a] - follows[b]).abs() > 1e-4)
-            .filter_map(|&(cable, _, _)| cables.chain_from(cable, &free))
+            .filter(|link| (follows[link.edge.from] - follows[link.edge.to]).abs() > 1e-4)
+            .filter_map(|link| cables.chain_from(link.cable, &free))
             .collect();
     }
 }
@@ -167,7 +168,23 @@ impl Cables {
 struct Reached {
     nodes: Vec<Entity>,
     free: Vec<bool>,
-    links: Vec<(usize, usize, usize)>,
+    links: Vec<Link>,
+}
+
+struct Link {
+    cable: usize,
+    edge: Edge,
+}
+
+#[derive(Clone, Copy)]
+struct Edge {
+    from: usize,
+    to: usize,
+}
+
+struct Follower {
+    entity: Entity,
+    moved: DVec2,
 }
 
 impl Reached {
@@ -206,7 +223,13 @@ impl Reached {
             .iter()
             .enumerate()
             .filter_map(|(cable, Cable { from, to, .. })| {
-                Some((cable, *index.get(from)?, *index.get(to)?))
+                Some(Link {
+                    cable,
+                    edge: Edge {
+                        from: *index.get(from)?,
+                        to: *index.get(to)?,
+                    },
+                })
             })
             .collect();
         reached
@@ -217,8 +240,8 @@ impl Reached {
 struct Pose {
     nodes: Vec<Entity>,
     free: Vec<bool>,
-    pairs: Vec<(usize, usize)>,
-    detached: Vec<(usize, usize)>,
+    edges: Vec<Edge>,
+    detached: Vec<Edge>,
     rest: Vec<DVec2>,
     follows: Vec<f64>,
     anchors: Vec<Anchor>,
@@ -235,7 +258,7 @@ struct Anchor {
 impl Pose {
     fn of(world: &World, reached: &Reached) -> Self {
         let count = reached.nodes.len();
-        let pairs: Vec<(usize, usize)> = reached.links.iter().map(|&(_, a, b)| (a, b)).collect();
+        let edges: Vec<Edge> = reached.links.iter().map(|link| link.edge).collect();
         let rest = reached
             .nodes
             .iter()
@@ -247,11 +270,11 @@ impl Pose {
             .collect();
         let mut fixed = vec![0.0; count];
         fixed[0] = 1.0;
-        let follows = harmonic(&reached.free, &pairs, &fixed);
+        let follows = harmonic(&reached.free, &edges, &fixed);
         let mut coupling = vec![0.0; count];
-        for &(a, b) in &pairs {
-            coupling[a] += follows[b] - follows[a];
-            coupling[b] += follows[a] - follows[b];
+        for &Edge { from, to } in &edges {
+            coupling[from] += follows[to] - follows[from];
+            coupling[to] += follows[from] - follows[to];
         }
         let anchors: Vec<Anchor> = (1..count)
             .filter(|&node| !reached.free[node] && coupling[node] > 0.0)
@@ -261,10 +284,10 @@ impl Pose {
                 turn: 0.0,
             })
             .collect();
-        let detached: Vec<(usize, usize)> = pairs
+        let detached: Vec<Edge> = edges
             .iter()
             .copied()
-            .filter(|&(a, b)| a != 0 && b != 0)
+            .filter(|edge| edge.from != 0 && edge.to != 0)
             .collect();
         let mut at_anchors = vec![0.0; count];
         for anchor in &anchors {
@@ -274,7 +297,7 @@ impl Pose {
         Pose {
             nodes: reached.nodes.clone(),
             free: reached.free.clone(),
-            pairs,
+            edges,
             detached,
             rest,
             follows,
@@ -284,30 +307,28 @@ impl Pose {
         }
     }
 
-    fn move_to(&mut self, target: DVec2) -> Vec<(Entity, DVec2)> {
+    fn move_to(&mut self, target: DVec2) -> Vec<Follower> {
         let turns = self.turns_towards(target);
         let guide: Vec<DVec2> = self
-            .pairs
+            .edges
             .iter()
-            .map(|&(a, b)| {
-                let edge = self.rest[a] - self.rest[b];
-                let turn = match (a, b) {
+            .map(|&Edge { from, to }| {
+                let edge = self.rest[from] - self.rest[to];
+                let turn = match (from, to) {
                     (0, other) | (other, 0) => turns[other],
-                    _ => 0.5 * (turns[a] + turns[b]),
+                    _ => 0.5 * (turns[from] + turns[to]),
                 };
                 DVec2::from_angle(turn).rotate(edge) - edge
             })
             .collect();
         let mut fixed = vec![DVec2::ZERO; self.nodes.len()];
         fixed[0] = target - self.rest[0];
-        let displacement = fit(&self.free, &self.pairs, &fixed, &guide);
+        let displacement = fit(&self.free, &self.edges, &fixed, &guide);
         let moved = (0..self.nodes.len())
             .filter(|&node| self.free[node])
-            .map(|node| {
-                (
-                    self.nodes[node],
-                    displacement[node] - self.displacement[node],
-                )
+            .map(|node| Follower {
+                entity: self.nodes[node],
+                moved: displacement[node] - self.displacement[node],
             })
             .collect();
         self.displacement = displacement;
@@ -345,22 +366,22 @@ fn wrapped(angle: f64) -> f64 {
     (angle + PI).rem_euclid(TAU) - PI
 }
 
-fn harmonic(free: &[bool], pairs: &[(usize, usize)], fixed: &[f64]) -> Vec<f64> {
+fn harmonic(free: &[bool], edges: &[Edge], fixed: &[f64]) -> Vec<f64> {
     let fixed: Vec<DVec2> = fixed.iter().map(|&value| DVec2::new(value, 0.0)).collect();
-    let unguided = vec![DVec2::ZERO; pairs.len()];
-    fit(free, pairs, &fixed, &unguided)
+    let unguided = vec![DVec2::ZERO; edges.len()];
+    fit(free, edges, &fixed, &unguided)
         .iter()
         .map(|value| value.x)
         .collect()
 }
 
-fn fit(free: &[bool], pairs: &[(usize, usize)], fixed: &[DVec2], guide: &[DVec2]) -> Vec<DVec2> {
+fn fit(free: &[bool], edges: &[Edge], fixed: &[DVec2], guide: &[DVec2]) -> Vec<DVec2> {
     let gather = |difference: &dyn Fn(usize, usize, usize) -> DVec2| -> Vec<DVec2> {
         let mut result = vec![DVec2::ZERO; free.len()];
-        for (pair, &(a, b)) in pairs.iter().enumerate() {
-            let flow = difference(pair, a, b);
-            result[a] += flow;
-            result[b] -= flow;
+        for (index, &Edge { from, to }) in edges.iter().enumerate() {
+            let flow = difference(index, from, to);
+            result[from] += flow;
+            result[to] -= flow;
         }
         for (result, &free) in result.iter_mut().zip(free) {
             if !free {
