@@ -140,28 +140,46 @@ fn ring_radii(
     (radii, inner - RING_SPACING)
 }
 
+#[derive(Default)]
+struct Thickest {
+    into: Option<Ring>,
+    out_of: Option<Ring>,
+}
+
+impl Thickest {
+    fn slot(&mut self, flow: Flow) -> &mut Option<Ring> {
+        match flow {
+            Flow::Into => &mut self.into,
+            Flow::OutOf => &mut self.out_of,
+        }
+    }
+}
+
 fn neighbour_rings(
     world: &World,
     selected: Entity,
     palette: &Palette,
     time: Milliseconds,
 ) -> BTreeMap<Entity, Vec<(Ring, Vec<Flow>)>> {
-    let mut neighbours: BTreeMap<Entity, [Option<Ring>; 2]> = BTreeMap::new();
+    let mut neighbours: BTreeMap<Entity, Thickest> = BTreeMap::new();
     for (connection, neighbour) in ringed_connections(world) {
-        let flow = usize::from(connection.to == selected);
+        let flow = match connection.to == selected {
+            true => Flow::OutOf,
+            false => Flow::Into,
+        };
         let ring = Ring {
             thickness: (THINNEST + THICKNESS_PER_STRENGTH * connection.strength as f32)
                 .min(THICKEST),
             color: sender_color(world, connection.from, palette, time),
         };
-        let slot = &mut neighbours.entry(neighbour).or_default()[flow];
+        let slot = neighbours.entry(neighbour).or_default().slot(flow);
         if slot.is_none_or(|existing| existing.thickness < ring.thickness) {
             *slot = Some(ring);
         }
     }
     neighbours
         .into_iter()
-        .map(|(neighbour, [into, out_of])| {
+        .map(|(neighbour, Thickest { into, out_of })| {
             let rings = match (into, out_of) {
                 (Some(into), Some(out_of)) if into.color == out_of.color => vec![(
                     Ring {
