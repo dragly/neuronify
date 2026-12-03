@@ -419,6 +419,37 @@ fn uncovered<V: PlaneVertex>(
     result
 }
 
+#[derive(Clone, Copy)]
+enum Keep {
+    Below,
+    Above,
+}
+
+#[derive(Clone, Copy)]
+struct HalfPlane {
+    axis: usize,
+    bound: f32,
+    keep: Keep,
+}
+
+impl HalfPlane {
+    fn below(axis: usize, bound: f32) -> HalfPlane {
+        HalfPlane {
+            axis,
+            bound,
+            keep: Keep::Below,
+        }
+    }
+
+    fn above(axis: usize, bound: f32) -> HalfPlane {
+        HalfPlane {
+            axis,
+            bound,
+            keep: Keep::Above,
+        }
+    }
+}
+
 /// Splits a convex polygon into the convex pieces that lie outside the cover.
 fn outside<V: PlaneVertex>(polygon: &[V], cover: &Rectangle) -> Vec<Vec<V>> {
     let bounds = Rectangle::bounding(polygon.iter().map(V::position));
@@ -430,18 +461,18 @@ fn outside<V: PlaneVertex>(polygon: &[V], cover: &Rectangle) -> Vec<Vec<V>> {
     }
     // The outside of the cover as four regions that don't overlap:
     // left and right of it, and below and above it in between
-    let regions: [&[(usize, f32, bool)]; 4] = [
-        &[(0, cover.min[0], true)],
-        &[(0, cover.max[0], false)],
+    let regions: [&[HalfPlane]; 4] = [
+        &[HalfPlane::below(0, cover.min[0])],
+        &[HalfPlane::above(0, cover.max[0])],
         &[
-            (0, cover.min[0], false),
-            (0, cover.max[0], true),
-            (1, cover.min[1], true),
+            HalfPlane::above(0, cover.min[0]),
+            HalfPlane::below(0, cover.max[0]),
+            HalfPlane::below(1, cover.min[1]),
         ],
         &[
-            (0, cover.min[0], false),
-            (0, cover.max[0], true),
-            (1, cover.max[1], false),
+            HalfPlane::above(0, cover.min[0]),
+            HalfPlane::below(0, cover.max[0]),
+            HalfPlane::above(1, cover.max[1]),
         ],
     ];
     regions
@@ -449,22 +480,20 @@ fn outside<V: PlaneVertex>(polygon: &[V], cover: &Rectangle) -> Vec<Vec<V>> {
         .map(|half_planes| {
             half_planes
                 .iter()
-                .fold(polygon.to_vec(), |piece, &(axis, bound, below)| {
-                    clip(&piece, axis, bound, below)
-                })
+                .fold(polygon.to_vec(), |piece, &plane| clip(&piece, plane))
         })
         .filter(|piece| piece.len() >= 3)
         .collect()
 }
 
 /// Keeps the part of a convex polygon at or below `bound` along `axis`, or at or above it.
-fn clip<V: PlaneVertex>(polygon: &[V], axis: usize, bound: f32, below: bool) -> Vec<V> {
+fn clip<V: PlaneVertex>(polygon: &[V], plane: HalfPlane) -> Vec<V> {
+    let HalfPlane { axis, bound, keep } = plane;
     let inside = |vertex: &V| {
-        let point = vertex.position();
-        if below {
-            point[axis] <= bound
-        } else {
-            point[axis] >= bound
+        let at = vertex.position()[axis];
+        match keep {
+            Keep::Below => at <= bound,
+            Keep::Above => at >= bound,
         }
     };
     let mut result = Vec::new();
