@@ -156,7 +156,13 @@ fn obstacles(world: &hecs::World) -> Vec<Vec3> {
 struct Meter {
     frame: Frame,
     rows: usize,
-    starts: Vec<(usize, Vec3)>,
+    starts: Vec<Start>,
+}
+
+#[derive(Clone, Copy)]
+struct Start {
+    row: usize,
+    position: Vec3,
 }
 
 impl Meter {
@@ -173,8 +179,10 @@ impl Meter {
             .enumerate()
             .filter(|(_, (connection, _))| !hidden.contains(connection))
             .filter_map(|(index, (_, neuron))| {
-                let position = world.get::<&Position>(*neuron).ok()?.position;
-                Some((index.min(rows - 1), position))
+                Some(Start {
+                    row: index.min(rows - 1),
+                    position: world.get::<&Position>(*neuron).ok()?.position,
+                })
             })
             .collect();
         Some(Meter {
@@ -193,17 +201,17 @@ impl Meter {
         match route.around {
             Some(Around::Top) => bounds.top,
             Some(Around::Bottom) => bounds.bottom,
-            None => self.row_height(self.starts[wire].0),
+            None => self.row_height(self.starts[wire].row),
         }
     }
 
     fn heading_down(&self, wire: usize, route: Route) -> bool {
-        self.aim(wire, route) < self.starts[wire].1.x
+        self.aim(wire, route) < self.starts[wire].position.x
     }
 
     fn routes(&self, wire: usize, neurons: &[Vec3]) -> Vec<Route> {
         let bounds = Bounds::of(&self.frame);
-        let start = self.starts[wire].1;
+        let start = self.starts[wire].position;
         let facing = if start.z < (bounds.left + bounds.right) / 2.0 {
             Side::Left
         } else {
@@ -268,7 +276,10 @@ impl Meter {
 
     fn lanes(&self, routes: &[Route]) -> Vec<usize> {
         let inner_first = |wire: usize| {
-            let (row, start) = self.starts[wire];
+            let Start {
+                row,
+                position: start,
+            } = self.starts[wire];
             let from_below = match routes[wire].around {
                 Some(Around::Top) => false,
                 Some(Around::Bottom) => true,
@@ -281,7 +292,10 @@ impl Meter {
             }
         };
         let span = |wire: usize| {
-            let (row, start) = self.starts[wire];
+            let Start {
+                row,
+                position: start,
+            } = self.starts[wire];
             let reach = match routes[wire].around {
                 Some(_) => self.aim(wire, routes[wire]),
                 None => start.x,
@@ -313,11 +327,11 @@ impl Meter {
                 let Some(bypass) = routes[wire].bypass else {
                     return 0;
                 };
-                let start = self.starts[wire].1;
+                let start = self.starts[wire].position;
                 let down = self.heading_down(wire, routes[wire]);
                 (0..self.starts.len())
                     .filter(|&other| {
-                        let position = self.starts[other].1;
+                        let position = self.starts[other].position;
                         let inside = if down {
                             (position.x, other) < (start.x, wire)
                         } else {
@@ -351,7 +365,10 @@ impl Meter {
         neurons: &[Vec3],
     ) -> Vec<Vec3> {
         let bounds = Bounds::of(&self.frame);
-        let (row, start) = self.starts[wire];
+        let Start {
+            row,
+            position: start,
+        } = self.starts[wire];
         let (edge, outward, across) = match route.side {
             Side::Left => (bounds.left, -1.0, 0.0),
             Side::Right => (bounds.right, 1.0, 1.0),
@@ -542,7 +559,7 @@ fn layout_shape(meters: &[Meter], neurons: &[Vec3]) -> Vec<usize> {
     let mut shape = vec![meters.len(), neurons.len()];
     for meter in meters {
         shape.extend([meter.rows, meter.starts.len()]);
-        shape.extend(meter.starts.iter().map(|&(row, _)| row));
+        shape.extend(meter.starts.iter().map(|start| start.row));
     }
     shape
 }
@@ -559,8 +576,8 @@ fn layout_key(meters: &[Meter], neurons: &[Vec3]) -> Vec<f32> {
             frame.width,
             frame.height,
         ]);
-        for &(row, start) in &meter.starts {
-            key.extend([row as f32, start.x, start.z]);
+        for start in &meter.starts {
+            key.extend([start.row as f32, start.position.x, start.position.z]);
         }
     }
     for neuron in neurons {
@@ -658,7 +675,7 @@ fn settle(
                         meter.wire_corners(wire, routes[wire], lanes[wire], detours[wire], neurons);
                     let cost = path_cost(
                         &corners,
-                        meter.starts[wire].1,
+                        meter.starts[wire].position,
                         &meter.frame,
                         &others,
                         neurons,
@@ -1103,7 +1120,10 @@ mod tests {
         Meter {
             frame,
             rows,
-            starts: starts.to_vec(),
+            starts: starts
+                .iter()
+                .map(|&(row, position)| Start { row, position })
+                .collect(),
         }
     }
 
@@ -1119,7 +1139,7 @@ mod tests {
     fn starts(meters: &[Meter]) -> Vec<Vec3> {
         meters
             .iter()
-            .flat_map(|meter| meter.starts.iter().map(|&(_, start)| start))
+            .flat_map(|meter| meter.starts.iter().map(|start| start.position))
             .collect()
     }
 
