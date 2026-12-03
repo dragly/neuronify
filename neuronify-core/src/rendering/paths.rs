@@ -25,6 +25,7 @@ const SOMA_TERMINAL_RADIUS: f32 = 0.5 * NODE_RADIUS;
 const COMPARTMENT_TERMINAL_RADIUS: f32 = 0.3 * NODE_RADIUS;
 const CLEFT: f32 = SYNAPSE_GAP - NODE_RADIUS - SOMA_TERMINAL_RADIUS;
 const MIN_TERMINAL_SCALE: f32 = 0.4;
+const BAR_SCALE: f32 = 1.2;
 
 /// The tube a connection is drawn as, from the source towards the target.
 ///
@@ -34,11 +35,41 @@ pub struct ConnectionPath {
     pub radius: f32,
     pub start_color: Vec3,
     pub end_color: Vec3,
-    pub directional: bool,
-    /// The source inhibits its target, so the path ends in a bar rather than a knob
-    pub inhibitory: bool,
-    pub terminal_radius: f32,
-    pub terminal_direction: Vec3,
+    pub terminal: Option<Terminal>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Terminal {
+    pub shape: TerminalShape,
+    pub radius: f32,
+    pub direction: Vec3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalShape {
+    Knob,
+    Bar,
+}
+
+impl TerminalShape {
+    fn of(source: EntityRef) -> TerminalShape {
+        match source
+            .get::<&NeuronType>()
+            .is_some_and(|neuron_type| *neuron_type == NeuronType::Inhibitory)
+        {
+            true => TerminalShape::Bar,
+            false => TerminalShape::Knob,
+        }
+    }
+}
+
+impl Terminal {
+    pub fn reach(&self) -> f32 {
+        match self.shape {
+            TerminalShape::Knob => self.radius,
+            TerminalShape::Bar => BAR_SCALE * self.radius,
+        }
+    }
 }
 
 impl ConnectionPath {
@@ -213,19 +244,12 @@ pub fn connection_paths(
 }
 
 fn wire_path(points: Vec<Vec3>, palette: &Palette) -> ConnectionPath {
-    let terminal_direction = match &points[..] {
-        [.., before, last] => (*last - *before).normalize_or_zero(),
-        _ => Vec3::ZERO,
-    };
     ConnectionPath {
         points,
         radius: CONNECTION_RADIUS,
         start_color: palette.neutral,
         end_color: palette.neutral,
-        directional: false,
-        inhibitory: false,
-        terminal_radius: SOMA_TERMINAL_RADIUS,
-        terminal_direction,
+        terminal: None,
     }
 }
 
@@ -313,12 +337,11 @@ pub fn dangling_path(
         radius: CONNECTION_RADIUS,
         start_color,
         end_color,
-        directional: true,
-        inhibitory: source
-            .get::<&NeuronType>()
-            .is_some_and(|neuron_type| *neuron_type == NeuronType::Inhibitory),
-        terminal_radius: SOMA_TERMINAL_RADIUS,
-        terminal_direction: (*end - *before).normalize_or_zero(),
+        terminal: Some(Terminal {
+            shape: TerminalShape::of(source),
+            radius: SOMA_TERMINAL_RADIUS,
+            direction: (*end - *before).normalize_or_zero(),
+        }),
     })
 }
 
@@ -375,12 +398,11 @@ fn path_ending_at(
         radius,
         start_color,
         end_color,
-        directional: connection.directional,
-        inhibitory: from
-            .get::<&NeuronType>()
-            .is_some_and(|neuron_type| *neuron_type == NeuronType::Inhibitory),
-        terminal_radius,
-        terminal_direction,
+        terminal: connection.directional.then_some(Terminal {
+            shape: TerminalShape::of(from),
+            radius: terminal_radius,
+            direction: terminal_direction,
+        }),
     })
 }
 
@@ -394,10 +416,11 @@ mod tests {
             radius: CONNECTION_RADIUS,
             start_color: Vec3::ONE,
             end_color: Vec3::ONE,
-            directional: trim > 0.0,
-            inhibitory: false,
-            terminal_radius: SOMA_TERMINAL_RADIUS,
-            terminal_direction: Vec3::X,
+            terminal: (trim > 0.0).then_some(Terminal {
+                shape: TerminalShape::Knob,
+                radius: SOMA_TERMINAL_RADIUS,
+                direction: Vec3::X,
+            }),
         }
     }
 
@@ -486,14 +509,16 @@ mod tests {
 
         let cleft = |ending: Entity, target: Vec3, target_radius: f32| {
             let path = &paths[&ending];
-            path.points.last().unwrap().distance(target) - target_radius - path.terminal_radius
+            path.points.last().unwrap().distance(target)
+                - target_radius
+                - path.terminal.unwrap().radius
         };
         let on_dendrite = cleft(onto_dendrite, Vec3::new(5.0, 0.0, 0.0), radii[&dendrite]);
         let on_soma = cleft(onto_soma, Vec3::new(-5.0, 0.0, 0.0), NODE_RADIUS);
         assert!(on_soma > 0.0);
         assert!((on_dendrite - on_soma).abs() < 1e-4);
         assert_eq!(
-            paths[&onto_dendrite].terminal_radius,
+            paths[&onto_dendrite].terminal.unwrap().radius,
             COMPARTMENT_TERMINAL_RADIUS
         );
     }
@@ -522,7 +547,9 @@ mod tests {
                 &Theme::default().palette(),
                 Milliseconds::ZERO,
             )[&ending]
-                .terminal_radius
+                .terminal
+                .unwrap()
+                .radius
         };
         assert_eq!(terminal_radius(4.0), 2.0 * COMPARTMENT_TERMINAL_RADIUS);
         assert_eq!(
@@ -564,13 +591,10 @@ mod tests {
                 dangling_path(&world, from, &points, &palette, Milliseconds::ZERO).unwrap();
             assert_eq!(dangling.radius, made.radius, "{element:?}");
             assert_eq!(dangling.start_color, made.start_color, "{element:?}");
-            assert_eq!(dangling.inhibitory, made.inhibitory, "{element:?}");
-            assert_eq!(
-                dangling.terminal_radius, made.terminal_radius,
-                "{element:?}"
-            );
-            assert!(dangling.directional, "{element:?}");
-            assert_eq!(dangling.terminal_direction, Vec3::Z, "{element:?}");
+            let (dangling, made) = (dangling.terminal.unwrap(), made.terminal.unwrap());
+            assert_eq!(dangling.shape, made.shape, "{element:?}");
+            assert_eq!(dangling.radius, made.radius, "{element:?}");
+            assert_eq!(dangling.direction, Vec3::Z, "{element:?}");
             world.clear();
         }
     }
