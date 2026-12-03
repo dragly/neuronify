@@ -13,6 +13,7 @@ use web_sys::{
 };
 
 use super::SavedSimulation;
+use crate::serialization::Details;
 
 const DATABASE: &str = "neuronify";
 const DATABASE_VERSION: u32 = 1;
@@ -85,7 +86,7 @@ impl Store {
     pub fn back_up(&self, simulation: &SavedSimulation) {
         if let (Some(storage), Some(text)) = (local_storage(), backup(simulation)) {
             if let Err(error) = storage.set_item(&backup_key(&simulation.id), &text) {
-                log::error!("Could not back up {}: {error:?}", simulation.name);
+                log::error!("Could not back up {}: {error:?}", simulation.details.name);
             }
         }
     }
@@ -271,7 +272,7 @@ fn record(simulation: &SavedSimulation) -> Result<Object, JsValue> {
     let record = Object::new();
     let fields: [(&str, JsValue); 4] = [
         ("id", simulation.id.as_str().into()),
-        ("name", simulation.name.as_str().into()),
+        ("name", simulation.details.name.as_str().into()),
         (
             "modified",
             (simulation.modified.timestamp_millis() as f64).into(),
@@ -324,8 +325,7 @@ fn simulation(record: &JsValue) -> Result<SavedSimulation, JsValue> {
         .ok_or("modified is not a number")?;
     Ok(SavedSimulation {
         id: text("id")?,
-        name: text("name")?,
-        description: String::new(),
+        details: Details::named(&text("name")?),
         modified: DateTime::from_timestamp_millis(milliseconds as i64).unwrap_or_default(),
         bytes: field("bytes")?.dyn_into::<Uint8Array>()?.to_vec(),
     })

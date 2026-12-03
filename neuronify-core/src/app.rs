@@ -18,7 +18,7 @@ use crate::measurement::loudspeaker::{take_heard, Loudspeaker};
 use crate::measurement::Meter;
 use crate::note::Link;
 use crate::rendering::{canvas_bounds, EditorMarks, SceneRenderer, Theme};
-use crate::serialization::{Meta, SavedWorld};
+use crate::serialization::{Details, Meta, SavedWorld};
 use glam::Vec3;
 use visula::winit::dpi::PhysicalPosition;
 use visula::winit::event::{ElementState, Event, MouseButton, TouchPhase, WindowEvent};
@@ -115,17 +115,22 @@ fn suggested_file_name(name: &str) -> String {
     format!("{stem}.neuronify")
 }
 
-fn details(bytes: &[u8], file_name: &str) -> (String, String) {
+fn details(bytes: &[u8], file_name: &str) -> Details {
     match crate::serialization::meta(bytes) {
-        Some(meta) if !meta.name.trim().is_empty() => (meta.name, meta.description),
-        Some(meta) => (file_name.to_owned(), meta.description),
-        None => (file_name.to_owned(), String::new()),
+        Some(meta) if !meta.name.trim().is_empty() => Details {
+            name: meta.name,
+            description: meta.description,
+        },
+        Some(meta) => Details {
+            name: file_name.to_owned(),
+            description: meta.description,
+        },
+        None => Details::named(file_name),
     }
 }
 
 struct ReadFile {
-    name: String,
-    description: String,
+    details: Details,
     saved: SavedWorld,
 }
 
@@ -134,10 +139,8 @@ fn read_file(path: &std::path::Path) -> Result<ReadFile, String> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
     let saved = crate::serialization::load_from_bytes(&bytes)?;
-    let (name, description) = details(&bytes, &file_stem(path));
     Ok(ReadFile {
-        name,
-        description,
+        details: details(&bytes, &file_stem(path)),
         saved,
     })
 }
@@ -245,7 +248,7 @@ impl Neuronify {
             saving: saving(),
             speakers: Speakers::default(),
             library: Library::open(),
-            autosave: Autosave::copy_of(UNTITLED, ""),
+            autosave: Autosave::copy_of(Details::named(UNTITLED)),
             hitboxes: debug_view().as_deref() == Some("hitboxes"),
             touch_reach: input::TOUCH_REACH,
             feedback: Feedback::default(),
@@ -336,7 +339,10 @@ impl Neuronify {
         };
         match example.spawn() {
             Ok(world) => {
-                let autosave = Autosave::copy_of(example.name, example.description);
+                let autosave = Autosave::copy_of(Details {
+                    name: example.name.to_owned(),
+                    description: example.description.to_owned(),
+                });
                 self.open_world(world, Milliseconds::ZERO, DEFAULT_SPEED, autosave)
             }
             Err(error) => self.file_error = Some(FileError::load(error)),
@@ -622,7 +628,7 @@ impl Neuronify {
             file.saved.world,
             file.saved.time,
             file.saved.speed,
-            Autosave::copy_of(&file.name, &file.description),
+            Autosave::copy_of(file.details),
         );
         self.origin = Some(origin);
     }
@@ -660,18 +666,14 @@ impl Neuronify {
 
     fn open_file(&mut self, file_name: &str, bytes: &[u8], import: bool) -> Result<(), String> {
         let saved = crate::serialization::load_from_bytes(bytes)?;
-        let (name, description) = details(bytes, file_name);
+        let details = details(bytes, file_name);
         let autosave = if import {
-            let meta = Meta {
-                name,
-                description,
-                app: self.version.to_owned(),
-            };
+            let meta = Meta::of(&details, self.version);
             let bytes = crate::serialization::save(&saved.world, saved.time, saved.speed, &meta)?;
-            let id = self.library.create(&meta.name, &meta.description, bytes);
+            let id = self.library.create(details, bytes);
             Autosave::saved(&self.library, id)
         } else {
-            Autosave::copy_of(&name, &description)
+            Autosave::copy_of(details)
         };
         self.open_world(saved.world, saved.time, saved.speed, autosave);
         Ok(())
@@ -886,7 +888,10 @@ impl visula::Simulation for Neuronify {
                     *world,
                     Milliseconds::ZERO,
                     DEFAULT_SPEED,
-                    Autosave::copy_of(name, description),
+                    Autosave::copy_of(Details {
+                        name: name.to_owned(),
+                        description: description.to_owned(),
+                    }),
                 ),
                 Some(LandingChoice::Saved {
                     id,
@@ -898,7 +903,7 @@ impl visula::Simulation for Neuronify {
                     self.open_world(*world, time, speed, autosave)
                 }
                 Some(LandingChoice::NewSimulation) => {
-                    let autosave = Autosave::copy_of(UNTITLED, "");
+                    let autosave = Autosave::copy_of(Details::named(UNTITLED));
                     self.open_world(
                         hecs::World::new(),
                         Milliseconds::ZERO,

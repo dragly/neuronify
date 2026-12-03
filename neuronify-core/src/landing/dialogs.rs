@@ -3,6 +3,7 @@ use egui::{vec2, Align, Align2, Color32, Context, FontId, Id, Layout, Modal, Ric
 use super::{needs_newer_neuronify, Colors, CARD_RADIUS};
 use crate::gui::text_field::{covered_by_keyboard, text_field, Lines};
 use crate::library::Library;
+use crate::serialization::Details;
 
 const DIALOG_WIDTH: f32 = 300.0;
 const DIALOG_PADDING: i8 = 20;
@@ -11,8 +12,7 @@ const DESCRIPTION_ROWS: usize = 3;
 
 struct Renaming {
     id: String,
-    name: String,
-    description: String,
+    details: Details,
     focused: bool,
 }
 
@@ -37,11 +37,10 @@ impl Dialogs {
         self.open.is_some()
     }
 
-    pub fn rename(&mut self, id: &str, name: &str, description: &str) {
+    pub fn rename(&mut self, id: &str, details: &Details) {
         self.open = Some(Dialog::Rename(Renaming {
             id: id.to_owned(),
-            name: name.to_owned(),
-            description: description.to_owned(),
+            details: details.clone(),
             focused: false,
         }));
     }
@@ -86,17 +85,23 @@ impl Dialogs {
         let modal = dialog(context, "rename", colors, |ui| {
             title(ui, colors, "Rename");
             field_label(ui, colors, "Name");
-            text_field(ui, name_field, &mut renaming.name, Lines::One, |edit| {
-                edit.desired_width(f32::INFINITY)
-                    .font(FontId::proportional(15.0))
-                    .background_color(colors.background)
-            });
+            text_field(
+                ui,
+                name_field,
+                &mut renaming.details.name,
+                Lines::One,
+                |edit| {
+                    edit.desired_width(f32::INFINITY)
+                        .font(FontId::proportional(15.0))
+                        .background_color(colors.background)
+                },
+            );
             ui.add_space(12.0);
             field_label(ui, colors, "Description");
             text_field(
                 ui,
                 description_field,
-                &mut renaming.description,
+                &mut renaming.details.description,
                 Lines::Many,
                 |edit| {
                     edit.desired_width(f32::INFINITY)
@@ -118,7 +123,7 @@ impl Dialogs {
             });
         });
         if confirmed {
-            library.edit_details(&renaming.id, &renaming.name, &renaming.description);
+            library.edit_details(&renaming.id, &renaming.details);
         }
         confirmed || cancelled || modal.should_close()
     }

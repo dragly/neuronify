@@ -1,4 +1,4 @@
-use neuronify_core::serialization::{is_too_new, load, meta, with_details};
+use neuronify_core::serialization::{is_too_new, load, meta, with_details, Details};
 
 const FROM_A_NEWER_NEURONIFY: &[u8] = include_bytes!("save_files/from_a_newer_neuronify.neuronify");
 const WITH_A_PART_FROM_A_NEWER_NEURONIFY: &[u8] =
@@ -19,7 +19,14 @@ fn a_file_from_a_newer_neuronify_shows_its_name_and_description_but_does_not_ope
 
 #[test]
 fn a_file_from_a_newer_neuronify_keeps_its_simulation_when_renamed() {
-    let renamed = with_details(FROM_A_NEWER_NEURONIFY, "Place cells", "Renamed here.").unwrap();
+    let renamed = with_details(
+        FROM_A_NEWER_NEURONIFY,
+        &Details {
+            name: "Place cells".to_owned(),
+            description: "Renamed here.".to_owned(),
+        },
+    )
+    .unwrap();
     let meta = meta(&renamed).unwrap();
     assert_eq!(
         (
