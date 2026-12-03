@@ -48,7 +48,13 @@ impl Stimulus {
     }
 }
 
-pub fn generator_icon(glyph: &Glyph, dashed: bool) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ring {
+    Solid,
+    Dashed,
+}
+
+pub fn generator_icon(glyph: &Glyph, ring_style: Ring) {
     let generator = linear(orange());
     sphere(
         glyph.painter,
@@ -57,18 +63,19 @@ pub fn generator_icon(glyph: &Glyph, dashed: bool) {
         generator,
     );
     let ring = arc(glyph.at(16.0, 16.0), 12.0 * glyph.scale, 0.0, TAU);
-    if dashed {
-        glyph.painter.extend(Shape::dashed_line(
+    match ring_style {
+        Ring::Dashed => glyph.painter.extend(Shape::dashed_line(
             &ring,
             glyph.stroke(2.6, generator),
             3.4 * glyph.scale,
             2.6 * glyph.scale,
-        ));
-    } else {
-        let closed = ring[..ring.len() - 1].to_vec();
-        glyph
-            .painter
-            .add(Shape::closed_line(closed, glyph.stroke(2.6, generator)));
+        )),
+        Ring::Solid => {
+            let closed = ring[..ring.len() - 1].to_vec();
+            glyph
+                .painter
+                .add(Shape::closed_line(closed, glyph.stroke(2.6, generator)));
+        }
     }
 }
 
