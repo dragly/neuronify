@@ -80,14 +80,23 @@ pub fn message(context: &Context, theme: Theme, canvas: Rect, invitation: &str) 
         });
 }
 
-pub fn callout(context: &Context, theme: Theme, add: Rect, above: bool) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalloutSide {
+    Above,
+    Beside,
+}
+
+pub fn callout(context: &Context, theme: Theme, add: Rect, side: CalloutSide) {
     let chrome = Chrome::of(theme);
-    let (tip, toward, pivot, text) = if above {
-        let tip = add.center_top() - vec2(0.0, CALLOUT_GAP);
-        (tip, vec2(0.0, 1.0), Align2::CENTER_BOTTOM, ADD_CALLOUT)
-    } else {
-        let tip = add.right_center() + vec2(CALLOUT_GAP, 0.0);
-        (tip, vec2(-1.0, 0.0), Align2::LEFT_CENTER, NEURON_CALLOUT)
+    let (tip, toward, pivot, text) = match side {
+        CalloutSide::Above => {
+            let tip = add.center_top() - vec2(0.0, CALLOUT_GAP);
+            (tip, vec2(0.0, 1.0), Align2::CENTER_BOTTOM, ADD_CALLOUT)
+        }
+        CalloutSide::Beside => {
+            let tip = add.right_center() + vec2(CALLOUT_GAP, 0.0);
+            (tip, vec2(-1.0, 0.0), Align2::LEFT_CENTER, NEURON_CALLOUT)
+        }
     };
     let base = tip - toward * POINTER;
     let bubble = egui::Area::new(Id::new("add_callout"))
