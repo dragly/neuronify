@@ -8,7 +8,7 @@ use crate::components::{
     Milliseconds, Millivolts, Nanoamperes, NeuronType, NodeState, Seconds,
 };
 use crate::constants::{DEFAULT_SPEED, STIMULATION_CURRENT};
-use crate::elements::{spawn_cable, spawn_compartment, Element};
+use crate::elements::{spawn_compartment, spawn_ending, Element};
 use crate::measurement::{firing_rate, loudspeaker, spike_detector, voltmeter, Meter};
 use crate::settings::Setting;
 use crate::stimuli::alternating_current::AlternatingCurrent;
@@ -1412,7 +1412,7 @@ fn dragging_a_slider_is_one_step_to_undo() {
 fn undo_takes_back_a_change_to_a_neuron_with_an_ending_of_its_own() {
     let (mut world, neuron) = one_neuron();
     let other = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::new(0.0, 0.0, 2.5));
-    spawn_cable(&mut world, neuron, other, true);
+    spawn_ending(&mut world, neuron, other);
     let mut harness = Harness::with(true, world, Some(neuron));
     let threshold =
         |harness: &Harness| harness.world.get::<&LeakyNeuron>(neuron).unwrap().threshold;
@@ -1440,7 +1440,7 @@ fn the_strength_of_an_axon_ending_is_one_step_to_undo() {
     let mut world = World::new();
     let terminal = spawn_compartment(&mut world, Vec3::ZERO, NeuronType::Excitatory);
     let dendrite = spawn_compartment(&mut world, Vec3::X, NeuronType::Excitatory);
-    let ending = spawn_cable(&mut world, terminal, dendrite, true);
+    let ending = spawn_ending(&mut world, terminal, dendrite);
     let mut harness = Harness::with(true, world, Some(terminal));
     assert!(harness.shows("Axon terminal"));
     let strength = |harness: &Harness| harness.world.get::<&Connection>(ending).unwrap().strength;

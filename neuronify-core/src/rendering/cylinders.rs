@@ -552,7 +552,7 @@ fn joint_radius(world: &hecs::World, joint: Entity, grown: f32, display: &Neuron
 mod tests {
     use super::*;
     use crate::constants::MICROMETRES_PER_UNIT;
-    use crate::elements::{spawn_cable, spawn_compartment, spawn_internode};
+    use crate::elements::{spawn_cable, spawn_compartment, spawn_ending, spawn_internode};
     use crate::rendering::colors::Theme;
     use crate::rendering::paths::connection_paths;
     use crate::rendering::spheres::{collect_spheres, SPINES_PER_CABLE};
@@ -594,7 +594,7 @@ mod tests {
             if dendrite {
                 world.insert_one(compartment, Dendrite).unwrap();
             }
-            spawn_cable(&mut world, from, compartment, false);
+            spawn_cable(&mut world, from, compartment);
             let radii = compartment_radii(&world);
             let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
             let cylinders = collect_cylinders(&world, &radii, &paths, &palette);
@@ -638,7 +638,7 @@ mod tests {
         ));
         let tip = Vec3::new(distance_to_soma, 0.0, 0.0);
         let tip = spawn_compartment(&mut world, tip, NeuronType::Inhibitory);
-        spawn_cable(&mut world, tip, soma, true);
+        spawn_ending(&mut world, tip, soma);
         let radii = compartment_radii(&world);
         let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
         collect_cylinders(&world, &radii, &paths, &palette)
@@ -693,7 +693,7 @@ mod tests {
                     if dendrite {
                         world.insert_one(compartment, Dendrite).unwrap();
                     }
-                    spawn_cable(world, previous, compartment, false);
+                    spawn_cable(world, previous, compartment);
                     previous = compartment;
                     compartment
                 })
@@ -800,7 +800,7 @@ mod tests {
             node(&mut world, 10.0),
         );
         spawn_internode(&mut world, first, second);
-        spawn_cable(&mut world, second, third, false);
+        spawn_cable(&mut world, second, third);
         world.get::<&mut NodeState>(second).unwrap().voltage = Millivolts(30.0);
         let radii = compartment_radii(&world);
         let paths = connection_paths(&world, &radii, &palette, Milliseconds::ZERO);
@@ -834,8 +834,8 @@ mod tests {
             node(&mut world, 2.0),
             node(&mut world, 4.0),
         );
-        let thick = spawn_cable(&mut world, first, middle, false);
-        spawn_cable(&mut world, middle, last, false);
+        let thick = spawn_cable(&mut world, first, middle);
+        spawn_cable(&mut world, middle, last);
         let diameter = Micrometres(4.0);
         world.get::<&mut Cable>(thick).unwrap().diameter = diameter;
         let display = NeuronDisplay::default();
@@ -855,7 +855,7 @@ mod tests {
             spawn_compartment(world, Vec3::new(x, 0.0, 0.0), NeuronType::Excitatory)
         };
         let (first, second) = (node(&mut world, 0.0), node(&mut world, 3.0));
-        let laid = spawn_cable(&mut world, first, second, false);
+        let laid = spawn_cable(&mut world, first, second);
         world
             .insert_one(
                 laid,

@@ -190,17 +190,15 @@ pub fn prepare(world: &mut World, preparation: Preparation) {
         celsius: preparation.celsius(),
     }
     .set_in(world);
-    let links: Vec<(Entity, Entity, Entity, bool)> = world
-        .query::<(Entity, (&Connection, Option<&Myelin>))>()
+    let links: Vec<(Entity, Entity, Entity)> = world
+        .query::<(Entity, &Connection)>()
         .with::<&Cable>()
         .iter()
-        .map(|(link, (connection, myelin))| {
-            (link, connection.from, connection.to, myelin.is_some())
-        })
+        .map(|(link, connection)| (link, connection.from, connection.to))
         .collect();
     let mut commands = CommandBuffer::new();
-    for (link, from, to, myelinated) in links {
-        let role = role(world, from, to, myelinated);
+    for (link, from, to) in links {
+        let role = role(world, from, to, Myelination::of(world, link));
         commands.insert_one(link, preparation.membrane(role));
         if let Role::Axon = role {
             if let Ok(mut cable) = world.get::<&mut Cable>(link) {
@@ -313,6 +311,21 @@ fn dendrite_diameter_among<Soma: Component>(
     diameter_of_drawn_radius((start + end) / 2.0)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Myelination {
+    Bare,
+    Myelinated,
+}
+
+impl Myelination {
+    pub fn of(world: &World, cable: Entity) -> Myelination {
+        match world.satisfies::<&Myelin>(cable) {
+            true => Myelination::Myelinated,
+            false => Myelination::Bare,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Role {
     Axon,
@@ -320,13 +333,11 @@ enum Role {
     Myelin,
 }
 
-fn role(world: &World, from: Entity, to: Entity, myelinated: bool) -> Role {
-    if myelinated {
-        Role::Myelin
-    } else if dendritic(world, from) || dendritic(world, to) {
-        Role::Dendrite
-    } else {
-        Role::Axon
+fn role(world: &World, from: Entity, to: Entity, myelination: Myelination) -> Role {
+    match myelination {
+        Myelination::Myelinated => Role::Myelin,
+        Myelination::Bare if dendritic(world, from) || dendritic(world, to) => Role::Dendrite,
+        Myelination::Bare => Role::Axon,
     }
 }
 
@@ -334,19 +345,19 @@ pub fn cable_between(
     world: &World,
     from: Entity,
     to: Entity,
-    myelinated: bool,
+    myelination: Myelination,
 ) -> (Cable, Membrane) {
-    cable_between_somas::<LeakyNeuron>(world, from, to, myelinated)
+    cable_between_somas::<LeakyNeuron>(world, from, to, myelination)
 }
 
 pub fn cable_between_somas<Soma: Component>(
     world: &World,
     from: Entity,
     to: Entity,
-    myelinated: bool,
+    myelination: Myelination,
 ) -> (Cable, Membrane) {
     let preparation = Preparation::of(world);
-    let role = role(world, from, to, myelinated);
+    let role = role(world, from, to, myelination);
     let length = SEGMENT_LENGTH as f64 * MICROMETRES_PER_UNIT;
     let cable = match role {
         Role::Myelin => Cable {
@@ -422,7 +433,7 @@ pub fn ending_kinetics(world: &World, from: Entity) -> Kinetics {
 mod tests {
     use super::*;
     use crate::dendrites::spawn_dendrites;
-    use crate::elements::{spawn_cable, Element};
+    use crate::elements::{spawn_ending, Element};
 
     #[test]
     fn a_neuron_with_dendrites_is_drawn_as_wide_as_its_soma_diameter() {
@@ -445,7 +456,7 @@ mod tests {
         prepare(&mut world, Preparation::Mammal);
         let from = Element::ExcitatoryNeuron.spawn(&mut world, glam::Vec3::ZERO);
         let to = Element::ExcitatoryNeuron.spawn(&mut world, glam::Vec3::X * 10.0);
-        let ending = spawn_cable(&mut world, from, to, true);
+        let ending = spawn_ending(&mut world, from, to);
         let delay = |world: &World| world.get::<&ConductanceSynapse>(ending).unwrap().delay;
         assert_eq!(delay(&world), mammal::ENDING_DELAY);
 

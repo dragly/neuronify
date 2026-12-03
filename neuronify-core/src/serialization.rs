@@ -1718,7 +1718,7 @@ mod tests {
             .unwrap()
             .0;
         let compartment = spawn_compartment(&mut world, position(6.0), NeuronType::Excitatory);
-        spawn_cable(&mut world, neuron, compartment, false);
+        spawn_cable(&mut world, neuron, compartment);
         world
     }
 

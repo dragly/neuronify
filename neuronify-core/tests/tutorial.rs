@@ -5,7 +5,7 @@ mod write_tutorial;
 use glam::Vec3;
 use hecs::{Entity, World};
 use neuronify_core::dendrites::compartment_tree;
-use neuronify_core::elements::{spawn_cable, spawn_compartment, spawn_synapse};
+use neuronify_core::elements::{spawn_cable, spawn_compartment, spawn_ending, spawn_synapse};
 use neuronify_core::examples::{find, EXAMPLE_CATEGORIES};
 use neuronify_core::note::{Annotation, Link, NoteSize};
 use neuronify_core::rendering::canvas_bounds;
@@ -481,10 +481,10 @@ fn an_axon_grown_onto_a_branch_fires_the_neuron(preparation: Preparation) {
             start.lerp(end, piece as f32 / pieces as f32),
             NeuronType::Excitatory,
         );
-        spawn_cable(&mut canvas.world, previous, compartment, false);
+        spawn_cable(&mut canvas.world, previous, compartment);
         previous = compartment;
     }
-    spawn_cable(&mut canvas.world, previous, branch, true);
+    spawn_ending(&mut canvas.world, previous, branch);
 
     let pressed = canvas.now();
     canvas.press(hand);

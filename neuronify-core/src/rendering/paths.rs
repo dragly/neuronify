@@ -473,8 +473,8 @@ mod tests {
         let dendrite = compartment_at(&mut world, 5.0);
         let soma =
             crate::elements::Element::ExcitatoryNeuron.spawn(&mut world, Vec3::new(-5.0, 0.0, 0.0));
-        let onto_dendrite = crate::elements::spawn_cable(&mut world, tip, dendrite, true);
-        let onto_soma = crate::elements::spawn_cable(&mut world, tip, soma, true);
+        let onto_dendrite = crate::elements::spawn_ending(&mut world, tip, dendrite);
+        let onto_soma = crate::elements::spawn_ending(&mut world, tip, soma);
         let radii = crate::rendering::compartment_radii(&world);
 
         let paths = connection_paths(
@@ -513,7 +513,7 @@ mod tests {
             };
             let tip = compartment_at(&mut world, 0.0);
             let dendrite = compartment_at(&mut world, 2.0);
-            let ending = crate::elements::spawn_cable(&mut world, tip, dendrite, true);
+            let ending = crate::elements::spawn_ending(&mut world, tip, dendrite);
             world.get::<&mut Connection>(ending).unwrap().strength = strength;
             let radii = crate::rendering::compartment_radii(&world);
             connection_paths(

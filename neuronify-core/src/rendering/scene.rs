@@ -124,7 +124,7 @@ pub fn shown_paths(
 mod tests {
     use super::*;
     use crate::components::*;
-    use crate::elements::{spawn_cable, spawn_compartment};
+    use crate::elements::{spawn_compartment, spawn_ending};
     use crate::rendering::colors::Theme;
     use hecs::World;
 
@@ -180,7 +180,7 @@ mod tests {
         let [a, b] = [0.0, 6.0].map(|z| neuron(&mut world, z));
         connect(&mut world, a, b);
         let terminal = spawn_compartment(&mut world, Vec3::X * 3.0, NeuronType::Excitatory);
-        spawn_cable(&mut world, a, terminal, true);
+        spawn_ending(&mut world, a, terminal);
         assert_eq!(shown(&mut world, ConnectionView::All, None), 2);
         assert_eq!(shown(&mut world, ConnectionView::None, None), 1);
     }

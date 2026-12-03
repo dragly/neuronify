@@ -141,7 +141,7 @@ mod tests {
         for step in 1..=10 {
             let position = -(step as f32) * SEGMENT_LENGTH * Vec3::Z;
             let compartment = spawn_compartment(world, position, NeuronType::Excitatory);
-            spawn_cable(world, previous, compartment, false);
+            spawn_cable(world, previous, compartment);
             previous = compartment;
         }
         neuron
@@ -233,7 +233,7 @@ mod tests {
         let chain_at = |world: &mut hecs::World, position: Vec3| {
             let start = spawn_compartment(world, position, NeuronType::Excitatory);
             let end = spawn_compartment(world, position + 2.0 * Vec3::Z, NeuronType::Excitatory);
-            spawn_cable(world, start, end, false);
+            spawn_cable(world, start, end);
             start
         };
         let touched = chain_at(&mut world, Vec3::ZERO);

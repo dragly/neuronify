@@ -4,7 +4,7 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use neuronify_core::dendrites::{compartment_tree, spawn_dendrites};
 use neuronify_core::elements::{
-    spawn_cable, spawn_compartment, spawn_internode, spawn_synapse, Element,
+    spawn_cable, spawn_compartment, spawn_ending, spawn_internode, spawn_synapse, Element,
 };
 use neuronify_core::measurement::Meter;
 use neuronify_core::note::drawing::{NOTE_FONT_DATA, NOTE_MARGIN, NOTE_TEXT_HEIGHT};
@@ -241,10 +241,10 @@ impl Canvas {
         let mut previous = from;
         for point in along {
             let piece = spawn_compartment(&mut self.world, point, neuron_type);
-            spawn_cable(&mut self.world, previous, piece, false);
+            spawn_cable(&mut self.world, previous, piece);
             previous = piece;
         }
-        spawn_cable(&mut self.world, previous, to, true)
+        spawn_ending(&mut self.world, previous, to)
     }
 
     fn myelinated_axon(&mut self, from: Entity, to: Entity) -> Entity {

@@ -328,7 +328,8 @@ mod tests {
     use super::*;
     use crate::constants::*;
     use crate::elements::{
-        spawn_cable, spawn_compartment, spawn_dendrite_compartment, spawn_synapse, Element,
+        spawn_cable, spawn_compartment, spawn_dendrite_compartment, spawn_ending, spawn_synapse,
+        Element,
     };
     use crate::rendering::cylinders::compartment_radii;
     use crate::rendering::paths::connection_paths;
@@ -400,7 +401,7 @@ mod tests {
         axon_ending_on(Element::ExcitatoryNeuron, 1.0, |world, target| {
             let position = Vec3::new(10.0, 3.0, 0.0);
             let dendrite = spawn_dendrite_compartment(world, position, NeuronType::Excitatory);
-            spawn_cable(world, target, dendrite, false);
+            spawn_cable(world, target, dendrite);
             dendrite
         })
     }
@@ -419,10 +420,10 @@ mod tests {
         for step in 1..4 {
             let position = Vec3::new(2.0 * step as f32, 0.0, 0.0);
             let compartment = spawn_compartment(&mut world, position, source_type);
-            spawn_cable(&mut world, previous, compartment, false);
+            spawn_cable(&mut world, previous, compartment);
             previous = compartment;
         }
-        let ending = spawn_cable(&mut world, previous, site, true);
+        let ending = spawn_ending(&mut world, previous, site);
         world.get::<&mut Connection>(ending).unwrap().strength = strength;
         AxonEnding {
             world,
