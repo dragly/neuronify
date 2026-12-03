@@ -9,7 +9,7 @@ use crate::units::{
     NanoamperesPerMillisecond,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Site {
     pub tree: usize,
     pub point: usize,
