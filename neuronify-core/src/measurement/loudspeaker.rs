@@ -137,16 +137,23 @@ pub fn listen(world: &mut World, spikes: &[Spike], time: Milliseconds, duration:
     }
 }
 
-pub fn take_heard(world: &mut World) -> Vec<(Sound, f32, Milliseconds)> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heard {
+    pub sound: Sound,
+    pub volume: f32,
+    pub time: Milliseconds,
+}
+
+pub fn take_heard(world: &mut World) -> Vec<Heard> {
     let mut heard = Vec::new();
     for speaker in world.query_mut::<&mut Loudspeaker>() {
         let times = std::mem::take(&mut speaker.heard);
         if !speaker.muted {
-            heard.extend(
-                times
-                    .into_iter()
-                    .map(|time| (speaker.sound, speaker.volume as f32, time)),
-            );
+            heard.extend(times.into_iter().map(|time| Heard {
+                sound: speaker.sound,
+                volume: speaker.volume as f32,
+                time,
+            }));
         }
     }
     heard
@@ -178,7 +185,14 @@ mod tests {
             DT,
         );
         listen(&mut world, &[], SECOND + DT, DT);
-        assert_eq!(take_heard(&mut world), [(Sound::Pop, 1.0, SECOND)]);
+        assert_eq!(
+            take_heard(&mut world),
+            [Heard {
+                sound: Sound::Pop,
+                volume: 1.0,
+                time: SECOND
+            }]
+        );
         assert!(take_heard(&mut world).is_empty());
         let since = world.get::<&Loudspeaker>(speaker).unwrap().time_since_heard;
         assert_eq!(since, DT);

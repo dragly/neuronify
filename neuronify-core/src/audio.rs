@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 use neuronify_engine::units::{Milliseconds, Seconds};
 
 use crate::frame_clock::stepped;
-use crate::measurement::loudspeaker::Sound;
+use crate::measurement::loudspeaker::{Heard, Sound};
 
 #[cfg(not(target_arch = "wasm32"))]
 use native::Output;
@@ -58,18 +58,29 @@ pub fn synthesize(sound: Sound, sample_rate: f32) -> Vec<f32> {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Play {
+    pub sound: Sound,
+    pub volume: f32,
+    pub delay: Seconds,
+}
+
 pub fn schedule(
-    heard: Vec<(Sound, f32, Milliseconds)>,
+    heard: Vec<Heard>,
     start: Milliseconds,
     end: Milliseconds,
     elapsed: Seconds,
-) -> Vec<(Sound, f32, Seconds)> {
+) -> Vec<Play> {
     heard
         .into_iter()
-        .map(|(sound, volume, time)| {
+        .map(|heard| {
             let span = (end - start).max(Milliseconds(f64::EPSILON));
-            let progress = ((time - start) / span).clamp(0.0, 1.0);
-            (sound, volume, progress * stepped(elapsed))
+            let progress = ((heard.time - start) / span).clamp(0.0, 1.0);
+            Play {
+                sound: heard.sound,
+                volume: heard.volume,
+                delay: progress * stepped(elapsed),
+            }
         })
         .collect()
 }
@@ -101,7 +112,7 @@ impl Speakers {
         }
     }
 
-    pub fn play(&mut self, plays: &[(Sound, f32, Seconds)]) {
+    pub fn play(&mut self, plays: &[Play]) {
         if plays.is_empty() {
             return;
         }
@@ -109,8 +120,8 @@ impl Speakers {
         let Speakers::Playing(output) = self else {
             return;
         };
-        for &(sound, volume, delay) in plays.iter().take(MAXIMUM_PLAYS_PER_FRAME) {
-            output.play(sound, volume, delay);
+        for play in plays.iter().take(MAXIMUM_PLAYS_PER_FRAME) {
+            output.play(play.sound, play.volume, play.delay);
         }
     }
 }
@@ -118,6 +129,14 @@ impl Speakers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn heard(sound: Sound, volume: f32, time: Milliseconds) -> Heard {
+        Heard {
+            sound,
+            volume,
+            time,
+        }
+    }
 
     #[test]
     fn every_sound_is_short_quiet_enough_and_ends_in_silence() {
@@ -140,8 +159,8 @@ mod tests {
     #[test]
     fn spikes_in_a_frame_play_spread_over_the_frame() {
         let heard = vec![
-            (Sound::Click, 1.0, Milliseconds(1000.0)),
-            (Sound::Pop, 0.5, Milliseconds(1050.0)),
+            heard(Sound::Click, 1.0, Milliseconds(1000.0)),
+            heard(Sound::Pop, 0.5, Milliseconds(1050.0)),
         ];
         let plays = schedule(
             heard,
@@ -149,16 +168,23 @@ mod tests {
             Milliseconds(1100.0),
             Seconds(0.02),
         );
-        assert_eq!(plays[0], (Sound::Click, 1.0, Seconds::ZERO));
-        assert_eq!(plays[1].0, Sound::Pop);
-        assert!((plays[1].2 - Seconds(0.01)).abs() < Seconds(1e-9));
+        assert_eq!(
+            plays[0],
+            Play {
+                sound: Sound::Click,
+                volume: 1.0,
+                delay: Seconds::ZERO
+            }
+        );
+        assert_eq!(plays[1].sound, Sound::Pop);
+        assert!((plays[1].delay - Seconds(0.01)).abs() < Seconds(1e-9));
     }
 
     #[test]
     fn sounds_after_a_stall_play_within_the_steps_that_caught_up() {
         let heard = vec![
-            (Sound::Click, 1.0, Milliseconds(1000.0)),
-            (Sound::Pop, 0.5, Milliseconds(1100.0)),
+            heard(Sound::Click, 1.0, Milliseconds(1000.0)),
+            heard(Sound::Pop, 0.5, Milliseconds(1100.0)),
         ];
         let plays = schedule(
             heard,
@@ -166,8 +192,8 @@ mod tests {
             Milliseconds(1100.0),
             Seconds(5.0),
         );
-        assert_eq!(plays[0].2, Seconds::ZERO);
-        assert_eq!(plays[1].2, crate::frame_clock::LONGEST_STEPPED_FRAME);
+        assert_eq!(plays[0].delay, Seconds::ZERO);
+        assert_eq!(plays[1].delay, crate::frame_clock::LONGEST_STEPPED_FRAME);
     }
 
     #[test]
