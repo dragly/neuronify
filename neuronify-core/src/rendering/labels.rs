@@ -28,7 +28,6 @@ const SINGLE_LINE: f32 = 1000.0;
 const CLEARANCE: f32 = 0.1;
 const OBSTACLE_COST: usize = 4;
 const LABEL_COST: usize = 40;
-const INHIBITORY_BAR_SCALE: f32 = 1.2;
 pub const EMPTY_METER_HINT: &str = "Connect a neuron";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -187,13 +186,8 @@ impl Obstacles {
                     .windows(2)
                     .map(|pair| Stroke::between(pair[0], pair[1], path.radius)),
             );
-            if let (true, Some(&end)) = (path.directional, path.points.last()) {
-                let radius = if path.inhibitory {
-                    INHIBITORY_BAR_SCALE * path.terminal_radius
-                } else {
-                    path.terminal_radius
-                };
-                obstacles.strokes.push(Stroke::dot(end, radius));
+            if let (Some(terminal), Some(&end)) = (path.terminal, path.points.last()) {
+                obstacles.strokes.push(Stroke::dot(end, terminal.reach()));
             }
         }
         for (connection, _) in world.query::<(&Connection, &Cable)>().iter() {

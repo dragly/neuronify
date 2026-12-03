@@ -396,14 +396,17 @@ fn the_snapped_tip_ends_where_the_released_axon_will() {
     );
     let [released] = &paths
         .values()
-        .filter(|path| path.directional)
+        .filter(|path| path.terminal.is_some())
         .collect::<Vec<_>>()[..]
     else {
         panic!("expected one ending");
     };
     let knob = |path: &crate::rendering::ConnectionPath| *path.points.last().unwrap();
     assert!(knob(&preview).distance(knob(released)) < 1e-4);
-    assert_eq!(preview.terminal_radius, released.terminal_radius);
+    assert_eq!(
+        preview.terminal.unwrap().radius,
+        released.terminal.unwrap().radius
+    );
 }
 
 #[test]

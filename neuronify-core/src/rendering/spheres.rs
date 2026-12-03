@@ -8,7 +8,7 @@ use crate::constants::*;
 use crate::rendering::colors::*;
 use crate::rendering::cylinders::{sheath_radius, sheaths};
 use crate::rendering::gpu_types::Sphere;
-use crate::rendering::paths::ConnectionPath;
+use crate::rendering::paths::{ConnectionPath, TerminalShape};
 use crate::rendering::shapes::{shown_voltage, soma_color};
 use crate::simulation::model::{drawn_radius, soma_diameter};
 
@@ -200,15 +200,17 @@ pub fn path_spheres(path: &ConnectionPath) -> Vec<Sphere> {
             radius: path.radius,
             _padding: Default::default(),
         });
-    let knob = path
-        .points
-        .last()
-        .filter(|_| path.directional && !path.inhibitory)
-        .map(|&position| Sphere {
-            position,
-            color: terminal_color(),
-            radius: path.terminal_radius,
-            _padding: Default::default(),
-        });
+    let knob =
+        path.terminal
+            .zip(path.points.last())
+            .and_then(|(terminal, &position)| match terminal.shape {
+                TerminalShape::Knob => Some(Sphere {
+                    position,
+                    color: terminal_color(),
+                    radius: terminal.radius,
+                    _padding: Default::default(),
+                }),
+                TerminalShape::Bar => None,
+            });
     joints.chain(knob).collect()
 }

@@ -50,7 +50,7 @@ pub fn collect_selection(world: &World, selection: Entity, palette: &Palette) ->
         let below = Vec3::Y * 2.0 * THICKNESS;
         let points: Vec<Vec3> = path.points.iter().map(|&point| point - below).collect();
         scene.stroke(&points, path.radius + THICKNESS, palette.selection);
-        if let (true, Some(&end)) = (path.directional, path.points.last()) {
+        if let (Some(_), Some(&end)) = (path.terminal, path.points.last()) {
             scene.rings.push(TorusData {
                 position: end,
                 major_radius: SYNAPSE_END_RADIUS + GAP,

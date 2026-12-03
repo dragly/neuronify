@@ -10,7 +10,7 @@ use rand::{Rng, SeedableRng};
 use crate::components::*;
 use crate::rendering::colors::Palette;
 use crate::rendering::gpu_types::{HaloData, Sphere};
-use crate::rendering::paths::{full_terminal_radius, ConnectionPath};
+use crate::rendering::paths::{full_terminal_radius, ConnectionPath, TerminalShape};
 use crate::rendering::scene::Scene;
 use crate::rendering::spheres::soma_radius;
 use crate::simulation::model::{ending_site_scale, ENDING_DELAY};
@@ -118,7 +118,7 @@ struct Cleft {
     terminal: Vec3,
     terminal_radius: f32,
     particle_radius: f32,
-    rounded: bool,
+    shape: TerminalShape,
     target: Vec3,
     target_radius: f32,
     contact: Vec3,
@@ -132,7 +132,10 @@ struct Particle {
 
 fn puff(cleft: &Cleft, count: usize, seed: u64) -> Vec<Particle> {
     let (side, up) = cleft.contact.any_orthonormal_pair();
-    let depth = if cleft.rounded { 1.0 } else { 0.0 };
+    let depth = match cleft.shape {
+        TerminalShape::Knob => 1.0,
+        TerminalShape::Bar => 0.0,
+    };
     let mut random = StdRng::seed_from_u64(seed);
     let turn: f32 = random.gen();
     let mut spots: Vec<usize> = (0..SPOTS_PER_PARTICLE * count).collect();
@@ -229,7 +232,10 @@ fn particles(
     let display = NeuronDisplay::of(world);
     let mut particles = Particles::default();
     landings.0.retain(|&synapse, _| world.contains(synapse));
-    for (&entity, path) in paths.iter().filter(|(_, path)| path.directional) {
+    for (&entity, path, end) in paths
+        .iter()
+        .filter_map(|(entity, path)| Some((entity, path, path.terminal?)))
+    {
         let Ok(connection) = world.get::<&Connection>(entity) else {
             continue;
         };
@@ -250,10 +256,10 @@ fn particles(
         let color = palette.soma(&neuron_type(world, connection.from), 0.0);
         let cleft = Cleft {
             terminal,
-            terminal_radius: path.terminal_radius,
+            terminal_radius: end.radius,
             particle_radius: PARTICLE_PER_TERMINAL_RADIUS
                 * full_terminal_radius(radii, connection.to),
-            rounded: !path.inhibitory,
+            shape: end.shape,
             target,
             target_radius: radii
                 .get(&connection.to)
@@ -261,7 +267,7 @@ fn particles(
                 .unwrap_or_else(|| soma_radius(world, connection.to, &display)),
             contact: (terminal - target)
                 .try_normalize()
-                .unwrap_or(-path.terminal_direction),
+                .unwrap_or(-end.direction),
         };
         let (flying, landed) = (particles.flying.len(), particles.landed.len());
         let flights: Vec<(f32, Vec<Particle>)> = crossings
@@ -450,7 +456,7 @@ mod tests {
             terminal: Vec3::new(8.0, 0.0, 0.0),
             terminal_radius: 0.5 * NODE_RADIUS,
             particle_radius: PARTICLE_PER_TERMINAL_RADIUS * 0.5 * NODE_RADIUS,
-            rounded: true,
+            shape: TerminalShape::Knob,
             target: Vec3::new(10.0, 0.0, 0.0),
             target_radius: NODE_RADIUS,
             contact: -Vec3::X,

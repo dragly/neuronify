@@ -8,7 +8,9 @@ use crate::constants::RESTING_POTENTIAL;
 use crate::editor::Bead;
 use crate::rendering::colors::{terminal_color, Palette};
 use crate::rendering::gpu_types::{CylinderData, Sphere};
-use crate::rendering::paths::{ending_path, ending_path_to, ConnectionPath};
+use crate::rendering::paths::{
+    ending_path, ending_path_to, ConnectionPath, Terminal, TerminalShape,
+};
 use crate::rendering::scene::Scene;
 use crate::rendering::shapes::{shown_voltage, soma_color};
 use crate::rendering::spheres::{path_spheres, soma_radius};
@@ -377,13 +379,21 @@ pub fn path_cylinders(path: &ConnectionPath) -> Vec<CylinderData> {
             _padding: Default::default(),
         })
         .collect();
-    if let (true, Some(&end)) = (path.directional && path.inhibitory, path.points.last()) {
-        let direction = path.terminal_direction;
+    if let (
+        Some(
+            bar @ Terminal {
+                shape: TerminalShape::Bar,
+                ..
+            },
+        ),
+        Some(&end),
+    ) = (path.terminal, path.points.last())
+    {
         cylinders.push(CylinderData {
-            start: end - direction * 0.12,
-            start_radius: 1.2 * path.terminal_radius,
-            end: end + direction * 0.12,
-            end_radius: 1.2 * path.terminal_radius,
+            start: end - bar.direction * 0.12,
+            start_radius: bar.reach(),
+            end: end + bar.direction * 0.12,
+            end_radius: bar.reach(),
             start_color: terminal_color(),
             end_color: terminal_color(),
             _padding: Default::default(),
