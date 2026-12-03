@@ -261,16 +261,19 @@ impl Neuronify {
         neuronify
     }
 
-    fn press_pointer(&mut self, application: &mut visula::Application, pressed: bool) {
-        if self.mouse.press(pressed, input::now()) && !self.caught {
+    fn press_pointer(&mut self, application: &mut visula::Application) {
+        self.mouse.press(input::now());
+        self.handle_tool(application);
+    }
+
+    fn release_pointer(&mut self, application: &mut visula::Application) {
+        if self.mouse.release() && !self.caught {
             self.tap(application);
         }
         self.handle_tool(application);
-        if !pressed {
-            let scale_factor = application.window.scale_factor();
-            self.inertia.release(input::now(), scale_factor);
-            self.caught = false;
-        }
+        let scale_factor = application.window.scale_factor();
+        self.inertia.release(input::now(), scale_factor);
+        self.caught = false;
     }
 
     fn answer_tap(&mut self, application: &visula::Application) -> bool {
@@ -366,7 +369,7 @@ impl Neuronify {
         let finger = self
             .mouse
             .position
-            .filter(|_| self.touch_input && self.mouse.left_down);
+            .filter(|_| self.touch_input && self.mouse.left_down());
         let hover = self
             .hover
             .filter(|&hover| !gui::takes_press(application, hover));
@@ -444,7 +447,7 @@ impl Neuronify {
     }
 
     fn use_tool(&mut self, application: &mut visula::Application) {
-        if !self.mouse.left_down {
+        if !self.mouse.left_down() {
             if let Some(target) = self.editor.lift(&mut self.world) {
                 self.feedback.attached(target, input::now());
             }
@@ -731,7 +734,7 @@ impl visula::Simulation for Neuronify {
         self.editor.sync_selection(&mut self.world);
         if let TouchGesture::Press(position) = self.touches.poll(input::now()) {
             self.move_pointer(application, position);
-            self.press_pointer(application, true);
+            self.press_pointer(application);
         }
         let holds = !self.caught && (!self.editing() || matches!(self.editor.tool, Tool::Place(_)));
         let now = input::now();
@@ -997,11 +1000,13 @@ impl visula::Simulation for Neuronify {
                 ..
             } => {
                 self.touch_input = false;
-                let pressed = *state == ElementState::Pressed;
-                if pressed {
-                    self.catch_glide(application);
+                match state {
+                    ElementState::Pressed => {
+                        self.catch_glide(application);
+                        self.press_pointer(application);
+                    }
+                    ElementState::Released => self.release_pointer(application),
                 }
-                self.press_pointer(application, pressed);
             }
             Event::WindowEvent {
                 event: WindowEvent::CursorMoved { position, .. },
@@ -1042,19 +1047,19 @@ impl visula::Simulation for Neuronify {
                 match gesture {
                     TouchGesture::Press(position) => {
                         self.move_pointer(application, position);
-                        self.press_pointer(application, true);
+                        self.press_pointer(application);
                     }
                     TouchGesture::Drag(position) => self.move_pointer(application, position),
                     TouchGesture::Stroke { start, current } => {
                         self.move_pointer(application, start);
-                        self.press_pointer(application, true);
+                        self.press_pointer(application);
                         self.move_pointer(application, current);
                     }
-                    TouchGesture::Release => self.press_pointer(application, false),
+                    TouchGesture::Release => self.release_pointer(application),
                     TouchGesture::Tap(position) => {
                         self.move_pointer(application, position);
-                        self.press_pointer(application, true);
-                        self.press_pointer(application, false);
+                        self.press_pointer(application);
+                        self.release_pointer(application);
                     }
                     TouchGesture::Cancel => {
                         self.mouse.cancel();
