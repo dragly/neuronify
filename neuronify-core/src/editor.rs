@@ -97,7 +97,7 @@ pub struct Editor {
     move_origin: Option<Vec3>,
     dragging: Option<Drag>,
     held: Option<Entity>,
-    resizing: Option<(Entity, Corner, Vec3)>,
+    resizing: Option<Resizing>,
     recording: Option<Recording>,
     adjusting: Option<Snapshot>,
     history: History,
@@ -1327,8 +1327,14 @@ impl Editor {
     ) -> Option<Pan> {
         if let Some(drag) = &mut self.dragging {
             drag.move_to(world, recording, position);
-        } else if let Some((resized, corner, offset)) = self.resizing {
-            resize(world, recording, resized, corner, position + offset);
+        } else if let Some(resizing) = self.resizing {
+            resize(
+                world,
+                recording,
+                resizing.entity,
+                resizing.corner,
+                position + resizing.offset,
+            );
         } else if let Some(origin) = self.move_origin {
             return Some(Pan(position - origin));
         } else {
@@ -1347,12 +1353,16 @@ impl Editor {
             .chain(
                 frames
                     .iter()
-                    .filter(|&&(meter, _, _)| resizable(world, meter).is_some())
-                    .map(|&(meter, _, frame)| (meter, frame)),
+                    .filter(|framed| resizable(world, framed.entity).is_some())
+                    .map(|framed| (framed.entity, framed.frame)),
             )
             .find_map(|(entity, frame)| {
                 let corner = frame.corner_near(position, CORNER_REACH)?;
-                Some((entity, corner, frame.corner(corner) - position))
+                Some(Resizing {
+                    entity,
+                    corner,
+                    offset: frame.corner(corner) - position,
+                })
             });
         if self.resizing.is_some() {
             return;
@@ -1397,21 +1407,39 @@ fn dendrite_spread(world: &World, neuron: Entity, position: Vec3) -> Option<f32>
     Some((offset.x / footprint.x).max(offset.z / footprint.z))
 }
 
-fn meter_frames(world: &World) -> Vec<(Entity, Vec3, Frame)> {
+#[derive(Clone, Copy)]
+struct Resizing {
+    entity: Entity,
+    corner: Corner,
+    offset: Vec3,
+}
+
+#[derive(Clone, Copy)]
+struct Framed {
+    entity: Entity,
+    center: Vec3,
+    frame: Frame,
+}
+
+fn meter_frames(world: &World) -> Vec<Framed> {
     let meters = world
         .query::<(Entity, (&Position, &MeterSize))>()
         .iter()
-        .map(|(meter, (meter_position, size))| {
-            let frame = Frame::new(meter_position.position, size);
-            (meter, meter_position.position, frame)
+        .map(|(entity, (position, size))| Framed {
+            entity,
+            center: position.position,
+            frame: Frame::new(position.position, size),
         })
         .collect::<Vec<_>>();
     let stimuli = world
         .query::<(Entity, &Position)>()
         .iter()
         .filter_map(|(entity, center)| {
-            let frame = Stimulus::of(world, entity)?.frame(center.position)?;
-            Some((entity, center.position, frame))
+            Some(Framed {
+                entity,
+                center: center.position,
+                frame: Stimulus::of(world, entity)?.frame(center.position)?,
+            })
         })
         .collect::<Vec<_>>();
     [meters, stimuli].concat()
@@ -1581,8 +1609,8 @@ fn start_connection(sources: Vec<(Entity, Vec3)>, position: Vec3) -> Option<Conn
 fn meter_at(world: &World, position: Vec3) -> Option<(Entity, Vec3)> {
     let framed = meter_frames(world)
         .into_iter()
-        .find(|&(meter, _, frame)| frame.contains(position) && Meter::of(world, meter).is_some())
-        .map(|(meter, _, _)| (meter, position));
+        .find(|framed| framed.frame.contains(position) && Meter::of(world, framed.entity).is_some())
+        .map(|framed| (framed.entity, position));
     framed.or_else(|| {
         let unframed: Vec<(Entity, Vec3)> = world
             .query::<(Entity, &Position)>()

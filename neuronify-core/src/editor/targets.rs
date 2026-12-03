@@ -5,12 +5,12 @@ use hecs::{Entity, World};
 
 use crate::components::*;
 use crate::constants::SELECTION_RANGE;
-use crate::measurement::frame::{Corner, Frame};
+use crate::measurement::frame::Corner;
 use crate::note::{self, Annotation, NoteSize};
 use crate::rendering::cylinders::sheath_radius;
 use crate::rendering::{compartment_radii, element_radius};
 
-use super::{meter_frames, nearest_within};
+use super::{meter_frames, nearest_within, Framed};
 
 const OUTLINE_BISECTIONS: usize = 16;
 
@@ -105,7 +105,7 @@ impl Shape {
 }
 
 pub struct Targets {
-    frames: Vec<(Entity, Vec3, Frame)>,
+    frames: Vec<Framed>,
     elements: Vec<(Entity, Vec3)>,
     pieces: Vec<Piece>,
     notes: Vec<(Entity, Vec3, NoteSize)>,
@@ -123,7 +123,7 @@ impl Targets {
         let radii = compartment_radii(world);
         let mut pieces: Vec<Piece> = elements
             .iter()
-            .filter(|&&(entity, _)| frames.iter().all(|&(framed, _, _)| framed != entity))
+            .filter(|&&(entity, _)| frames.iter().all(|framed| framed.entity != entity))
             .map(|&(entity, position)| Piece {
                 entity,
                 position,
@@ -168,8 +168,8 @@ impl Targets {
         let framed = self
             .frames
             .iter()
-            .find(|&&(framed, _, _)| framed == entity)
-            .map(|(_, _, frame)| {
+            .find(|framed| framed.entity == entity)
+            .map(|Framed { frame, .. }| {
                 [
                     frame.corner(Corner::BottomLeft),
                     frame.corner(Corner::TopRight),
@@ -223,8 +223,8 @@ impl Targets {
     fn frame_at(&self, position: Vec3) -> Option<(Entity, Vec3)> {
         self.frames
             .iter()
-            .find(|(_, _, frame)| frame.contains(position))
-            .map(|&(meter, meter_position, _)| (meter, meter_position))
+            .find(|framed| framed.frame.contains(position))
+            .map(|framed| (framed.entity, framed.center))
     }
 
     fn note_at(&self, position: Vec3) -> Option<(Entity, Vec3)> {
