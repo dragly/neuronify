@@ -11,7 +11,7 @@ use hecs::{Entity, World};
 use crate::components::*;
 use crate::constants::MAX_ENDING_STRENGTH;
 use crate::dendrites::compartment_tree;
-use crate::editor::Editor;
+use crate::editor::{Adjustment, Editor};
 use crate::elements::{axon_ending, Element};
 use crate::measurement::Meter;
 use crate::note;
@@ -118,8 +118,7 @@ impl Inspector {
         let covered = covered_by_keyboard();
         let mut screen = context.content_rect();
         screen.max.y -= covered;
-        let settled = !context.egui_wants_keyboard_input()
-            && !context.input(|input| input.pointer.any_down());
+        let adjustment = adjustment(context);
         let mut action = None;
         let mut dismissed = false;
         let mut contents = |ui: &mut Ui, room: f32, inspector: &mut Inspector| {
@@ -132,7 +131,7 @@ impl Inspector {
                 .min_scrolled_height(room)
                 .show(ui, |ui| {
                     inspector.live(ui, chrome, world, entity);
-                    editor.adjust(world, entity, settled, || {
+                    editor.adjust(world, entity, adjustment, || {
                         parameters(ui, chrome, world, entity)
                     });
                     if world.get::<&Deletable>(entity).is_ok()
@@ -255,6 +254,13 @@ impl Inspector {
                 }
             });
         ui.add_space(12.0);
+    }
+}
+
+pub fn adjustment(context: &Context) -> Adjustment {
+    match context.egui_wants_keyboard_input() || context.input(|input| input.pointer.any_down()) {
+        true => Adjustment::Ongoing,
+        false => Adjustment::Settled,
     }
 }
 

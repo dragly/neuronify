@@ -76,6 +76,12 @@ struct Dwell {
     spent: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Adjustment {
+    Ongoing,
+    Settled,
+}
+
 #[derive(Default)]
 pub struct Editor {
     pub tool: Tool,
@@ -538,7 +544,7 @@ impl Editor {
         &mut self,
         world: &World,
         entity: Entity,
-        settled: bool,
+        adjustment: Adjustment,
         adjust: impl FnOnce() -> bool,
     ) {
         if self
@@ -559,8 +565,9 @@ impl Editor {
         if adjusted || ongoing {
             self.adjusting = before;
         }
-        if settled {
-            self.settle();
+        match adjustment {
+            Adjustment::Settled => self.settle(),
+            Adjustment::Ongoing => {}
         }
     }
 
