@@ -3,7 +3,9 @@ use hecs::{Entity, World};
 
 use neuronify_core::constants::DEFAULT_SPEED;
 use neuronify_core::dendrites::{compartment_tree, spawn_dendrites};
-use neuronify_core::elements::{spawn_cable, spawn_compartment, spawn_synapse, Element};
+use neuronify_core::elements::{
+    spawn_cable, spawn_compartment, spawn_ending, spawn_synapse, Element,
+};
 use neuronify_core::measurement::firing_rate::RatePlot;
 use neuronify_core::measurement::Meter;
 use neuronify_core::note::drawing::{NOTE_FONT_DATA, NOTE_MARGIN, NOTE_TEXT_HEIGHT};
@@ -176,11 +178,11 @@ impl Sheet {
         for piece in 1..pieces {
             let at = start.lerp(end, piece as f32 / pieces as f32);
             let compartment = spawn_compartment(&mut self.world, at, neuron_type);
-            spawn_cable(&mut self.world, previous, compartment, false);
+            spawn_cable(&mut self.world, previous, compartment);
             compartments.push(compartment);
             previous = compartment;
         }
-        spawn_cable(&mut self.world, previous, to, true);
+        spawn_ending(&mut self.world, previous, to);
         compartments
     }
 

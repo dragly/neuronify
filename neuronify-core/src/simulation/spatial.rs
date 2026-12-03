@@ -224,7 +224,7 @@ pub fn integrate_motion(world: &mut hecs::World, dt: Seconds, held: &HashSet<Ent
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elements::{spawn_cable, spawn_internode};
+    use crate::elements::{spawn_cable, spawn_ending, spawn_internode};
     use hecs::{Entity, World};
     use rand::rngs::StdRng;
     use rand::{Rng, SeedableRng};
@@ -244,11 +244,11 @@ mod tests {
     }
 
     fn cable(world: &mut World, from: Entity, to: Entity) {
-        spawn_cable(world, from, to, false);
+        spawn_cable(world, from, to);
     }
 
     fn axon_ending(world: &mut World, from: Entity, to: Entity) {
-        spawn_cable(world, from, to, true);
+        spawn_ending(world, from, to);
     }
 
     #[test]

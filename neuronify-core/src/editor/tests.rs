@@ -267,11 +267,11 @@ fn erasing_across_an_axon_ending_leaves_the_dendrite_it_ends_on() {
     let axon: Vec<Entity> = [4.0, 2.0, 0.0]
         .map(|out| spawn_compartment(&mut world, tip + outward * out, NeuronType::Excitatory))
         .into();
-    crate::elements::spawn_cable(&mut world, source, axon[0], false);
+    crate::elements::spawn_cable(&mut world, source, axon[0]);
     for pair in axon.windows(2) {
-        crate::elements::spawn_cable(&mut world, pair[0], pair[1], false);
+        crate::elements::spawn_cable(&mut world, pair[0], pair[1]);
     }
-    let ending = crate::elements::spawn_cable(&mut world, axon[2], end, true);
+    let ending = crate::elements::spawn_ending(&mut world, axon[2], end);
     let paths = connection_paths(
         &world,
         &compartment_radii(&world),
@@ -2743,7 +2743,7 @@ fn stretching_a_very_long_axon_spreads_a_bounded_number_of_compartments_along_it
     let mut world = World::new();
     let source = neuron(&mut world, at(0.0, 0.0));
     let target = neuron(&mut world, at(0.0, 10_000.0));
-    crate::elements::spawn_axon_cable(&mut world, source, target, false);
+    crate::elements::spawn_axon_cable(&mut world, source, target, Myelination::Bare);
 
     drag(
         &mut editor(Tool::Edit),
@@ -3394,7 +3394,7 @@ fn a_hold_anywhere_along_a_dendrite_picks_the_nearest_compartment() {
         .map(|i| spawn_compartment(&mut world, at(4.0 * i as f32, 0.0), NeuronType::Excitatory))
         .collect();
     for pair in chain.windows(2) {
-        spawn_cable(&mut world, pair[0], pair[1], false);
+        spawn_cable(&mut world, pair[0], pair[1]);
     }
     let editor = reaching(Tool::View, 0.1);
     let targets = Targets::new(&world);
@@ -3417,7 +3417,7 @@ fn the_targets_around_a_point_pick_as_all_targets_do_nearby() {
         .map(|i| spawn_compartment(&mut world, at(2.0 * i as f32, 0.0), NeuronType::Excitatory))
         .collect();
     for pair in chain.windows(2) {
-        spawn_cable(&mut world, pair[0], pair[1], false);
+        spawn_cable(&mut world, pair[0], pair[1]);
     }
     neuron(&mut world, at(3.0, 3.0));
     let targets = Targets::new(&world);
@@ -3453,7 +3453,7 @@ fn the_outline_of_a_compartment_follows_its_cables_halfway() {
         .map(|i| spawn_compartment(&mut world, at(4.0 * i as f32, 0.0), NeuronType::Excitatory))
         .collect();
     for pair in chain.windows(2) {
-        spawn_cable(&mut world, pair[0], pair[1], false);
+        spawn_cable(&mut world, pair[0], pair[1]);
     }
     let shape = Targets::new(&world).shape(chain[1]).unwrap();
     let across = shape.thickness() + 0.5;
@@ -3741,7 +3741,7 @@ fn axon_beside_a_cable(beside: Vec3) -> (World, Editor, [Entity; 2]) {
         world.insert_one(compartment, Dendrite).unwrap();
         compartment
     });
-    spawn_cable(&mut world, ends[0], ends[1], false);
+    spawn_cable(&mut world, ends[0], ends[1]);
     let mut editor = reaching(Tool::Axon, REACH);
     for position in straight(at(0.0, 0.5), beside) {
         editor.edit(&mut world, position);

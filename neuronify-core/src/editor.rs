@@ -9,12 +9,13 @@ use crate::constants::*;
 use crate::dendrites::{compartment_tree, spawn_dendrites};
 use crate::elements::{
     spawn_axon_cable, spawn_cable, spawn_compartment, spawn_connection, spawn_dendrite_compartment,
-    Element,
+    spawn_ending, Element,
 };
 use crate::measurement::frame::{measured, Corner, Frame};
 use crate::measurement::Meter;
 use crate::note::{self, NoteSize};
 use crate::rendering::{compartment_radii, connection_paths, distance_to_segment, Theme};
+use crate::simulation::model::Myelination;
 use crate::simulation::{touch_sensor_near, Touch};
 use crate::stimuli::receptive_field::{watched_picture, ReceptiveFieldCell, RECEPTIVE_FIELD_SIZE};
 use crate::stimuli::touch_sensor::TouchSensor;
@@ -1056,7 +1057,7 @@ impl Editor {
             return false;
         }
         if self.axon_being_grown(world).is_some() {
-            let synapse = lay_axon(world, from, ending, true, self.myelinates());
+            let synapse = lay_axon_onto(world, from, ending, self.myelination());
             if let Some(at) = spot.and_then(|spot| spot.at(world)) {
                 glide(world, synapse, at);
             }
@@ -1119,8 +1120,11 @@ impl Editor {
         }
     }
 
-    fn myelinates(&self) -> bool {
-        self.tool == Tool::MyelinatedAxon
+    fn myelination(&self) -> Myelination {
+        match self.tool == Tool::MyelinatedAxon {
+            true => Myelination::Myelinated,
+            false => Myelination::Bare,
+        }
     }
 
     fn extend_axon(&mut self, world: &mut World, recording: &mut Recording, position: Vec3) {
@@ -1219,10 +1223,10 @@ impl Editor {
     }
 
     fn grow_tip(&mut self, world: &mut World, recording: &mut Recording, position: Vec3) {
-        let myelinated = self.myelinates();
-        let spacing = match myelinated {
-            true => INTERNODE_LENGTH,
-            false => MIN_CREATION_DISTANCE_AXON,
+        let myelination = self.myelination();
+        let spacing = match myelination {
+            Myelination::Myelinated => INTERNODE_LENGTH,
+            Myelination::Bare => MIN_CREATION_DISTANCE_AXON,
         };
         let Some(from) = self.source() else {
             return;
@@ -1242,7 +1246,7 @@ impl Editor {
         let mut previous = from;
         for &at in &steps {
             let compartment = spawn_compartment(world, at, neuron_type);
-            lay_axon(world, previous, compartment, false, myelinated);
+            lay_axon(world, previous, compartment, myelination);
             previous = compartment;
         }
         self.grew(previous, steps, position);
@@ -1492,54 +1496,78 @@ fn lay_dendrite(world: &mut World, from: Entity, steps: &[Vec3]) -> Option<Entit
     let mut previous = from;
     for &position in steps {
         let compartment = spawn_dendrite_compartment(world, position, neuron_type);
-        spawn_cable(world, previous, compartment, false);
+        spawn_cable(world, previous, compartment);
         previous = compartment;
     }
     Some(previous)
 }
 
-fn lay_axon(
+fn lay_axon(world: &mut World, from: Entity, to: Entity, myelination: Myelination) -> Entity {
+    let last = lay_compartments(world, from, to, myelination);
+    spawn_axon_cable(world, last, to, myelination)
+}
+
+fn lay_axon_onto(
+    world: &mut World,
+    from: Entity,
+    target: Entity,
+    myelination: Myelination,
+) -> Entity {
+    let terminal = match myelination {
+        Myelination::Myelinated => lay_internodes_towards(world, from, target),
+        Myelination::Bare => from,
+    };
+    let last = lay_compartments(world, terminal, target, Myelination::Bare);
+    spawn_ending(world, last, target)
+}
+
+fn lay_internodes_towards(world: &mut World, from: Entity, target: Entity) -> Entity {
+    let [Ok(start), Ok(end)] =
+        [from, target].map(|end| world.get::<&Position>(end).map(|p| p.position))
+    else {
+        return from;
+    };
+    let internodes = ((start.distance(end) - SEGMENT_LENGTH) / INTERNODE_LENGTH).floor();
+    if internodes < 1.0 {
+        return from;
+    }
+    let position = start + (end - start).normalize() * internodes * INTERNODE_LENGTH;
+    let terminal = spawn_compartment(world, position, neuron_type_of(world, from));
+    lay_axon(world, from, terminal, Myelination::Myelinated);
+    terminal
+}
+
+fn lay_compartments(
     world: &mut World,
     from: Entity,
     to: Entity,
-    directional: bool,
-    myelinated: bool,
+    myelination: Myelination,
 ) -> Entity {
-    let ends = [from, to].map(|end| world.get::<&Position>(end).map(|p| p.position));
-    let neuron_type = world
-        .get::<&NeuronType>(from)
-        .map(|t| *t)
-        .unwrap_or_default();
-    if myelinated && directional {
-        let mut terminal_start = from;
-        if let [Ok(start), Ok(end)] = ends {
-            let internodes = ((start.distance(end) - SEGMENT_LENGTH) / INTERNODE_LENGTH).floor();
-            if internodes >= 1.0 {
-                let position = start + (end - start).normalize() * internodes * INTERNODE_LENGTH;
-                terminal_start = spawn_compartment(world, position, neuron_type);
-                lay_axon(world, from, terminal_start, false, true);
-            }
-        }
-        return lay_axon(world, terminal_start, to, true, false);
-    }
-    let spacing = match myelinated {
-        true => INTERNODE_LENGTH,
-        false => SEGMENT_LENGTH,
+    let spacing = match myelination {
+        Myelination::Myelinated => INTERNODE_LENGTH,
+        Myelination::Bare => SEGMENT_LENGTH,
     };
+    let neuron_type = neuron_type_of(world, from);
     let mut previous = from;
-    if let [Ok(start), Ok(end)] = ends {
+    if let [Ok(start), Ok(end)] =
+        [from, to].map(|end| world.get::<&Position>(end).map(|p| p.position))
+    {
         let segments = (start.distance(end) / spacing).round() as usize;
         for step in 1..segments {
             let position = start.lerp(end, step as f32 / segments as f32);
             let compartment = spawn_compartment(world, position, neuron_type);
-            spawn_axon_cable(world, previous, compartment, myelinated);
+            spawn_axon_cable(world, previous, compartment, myelination);
             previous = compartment;
         }
     }
-    match directional {
-        true => spawn_cable(world, previous, to, true),
-        false => spawn_axon_cable(world, previous, to, myelinated),
-    }
+    previous
+}
+
+fn neuron_type_of(world: &World, entity: Entity) -> NeuronType {
+    world
+        .get::<&NeuronType>(entity)
+        .map(|t| *t)
+        .unwrap_or_default()
 }
 
 fn start_connection(sources: Vec<(Entity, Vec3)>, position: Vec3) -> Option<ConnectionTool> {

@@ -67,7 +67,7 @@ fn spawn_chain(
         );
         position += direction * SEGMENT_LENGTH;
         let compartment = spawn_dendrite_compartment(world, position, *neuron_type);
-        spawn_cable(world, previous, compartment, false);
+        spawn_cable(world, previous, compartment);
         spawned.push((compartment, position));
         previous = compartment;
     }
@@ -238,7 +238,7 @@ pub fn compartment_tree(world: &hecs::World, root: Entity) -> Vec<Entity> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elements::spawn_compartment;
+    use crate::elements::{spawn_compartment, spawn_ending};
     use crate::simulation::{fire_nearby, step_simulation, Engine};
     use crate::stimuli::CurrentClamp;
 
@@ -370,8 +370,8 @@ mod tests {
     pub(crate) fn axon_onto(world: &mut hecs::World, target: Entity, strength: f64) -> Entity {
         let start = spawn_compartment(world, 10.0 * Vec3::X, NeuronType::Excitatory);
         let tip = spawn_compartment(world, 11.0 * Vec3::X, NeuronType::Excitatory);
-        spawn_cable(world, start, tip, false);
-        let ending = spawn_cable(world, tip, target, true);
+        spawn_cable(world, start, tip);
+        let ending = spawn_ending(world, tip, target);
         world.get::<&mut Connection>(ending).unwrap().strength = strength;
         start
     }

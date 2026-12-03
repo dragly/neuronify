@@ -105,7 +105,7 @@ mod tests {
         let mut world = World::new();
         let [from, to] = [Vec3::ZERO, Vec3::new(SEGMENT_LENGTH, 0.0, 0.0)]
             .map(|at| spawn_compartment(&mut world, at, NeuronType::Excitatory));
-        spawn_cable(&mut world, from, to, false);
+        spawn_cable(&mut world, from, to);
         let spot = cable_spot(&world, Vec3::new(0.5, 0.0, 0.4), 1.0, |_| true).unwrap();
         assert_eq!((spot.from, spot.to), (from, to));
         assert!((spot.along - 0.25).abs() < 1e-4);

@@ -3,7 +3,7 @@ use hecs::{Entity, EntityBuilder, World};
 
 use crate::components::*;
 use crate::note;
-use crate::simulation::model::cable_between;
+use crate::simulation::model::{cable_between, Myelination};
 use crate::stimuli::Stimulus;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,8 +138,13 @@ pub fn spawn_connection(world: &mut World, from: Entity, to: Entity) -> Entity {
     }
 }
 
-fn spawn_link(world: &mut World, from: Entity, to: Entity, myelinated: bool) -> Entity {
-    let (cable, membrane) = cable_between(world, from, to, myelinated);
+pub fn spawn_axon_cable(
+    world: &mut World,
+    from: Entity,
+    to: Entity,
+    myelination: Myelination,
+) -> Entity {
+    let (cable, membrane) = cable_between(world, from, to, myelination);
     let mut link = EntityBuilder::new();
     link.add_bundle((
         Connection {
@@ -152,16 +157,21 @@ fn spawn_link(world: &mut World, from: Entity, to: Entity, myelinated: bool) -> 
         cable,
         membrane,
     ));
-    if myelinated {
+    if let Myelination::Myelinated = myelination {
         link.add(Myelin);
     }
     world.spawn(link.build())
 }
 
-pub fn spawn_cable(world: &mut World, from: Entity, to: Entity, directional: bool) -> Entity {
-    if !directional {
-        return spawn_link(world, from, to, false);
-    }
+pub fn spawn_cable(world: &mut World, from: Entity, to: Entity) -> Entity {
+    spawn_axon_cable(world, from, to, Myelination::Bare)
+}
+
+pub fn spawn_internode(world: &mut World, from: Entity, to: Entity) -> Entity {
+    spawn_axon_cable(world, from, to, Myelination::Myelinated)
+}
+
+pub fn spawn_ending(world: &mut World, from: Entity, to: Entity) -> Entity {
     let ending = ConductanceSynapse {
         delay: Preparation::of(world).ending_delay(),
         ..Default::default()
@@ -171,7 +181,7 @@ pub fn spawn_cable(world: &mut World, from: Entity, to: Entity, directional: boo
             from,
             to,
             strength: 1.0,
-            directional,
+            directional: true,
         },
         Deletable {},
         ending,
@@ -186,15 +196,4 @@ pub fn axon_ending(world: &World, terminal: Entity) -> Option<Entity> {
         .iter()
         .find(|(_, connection)| connection.from == terminal)
         .map(|(ending, _)| ending)
-}
-
-pub fn spawn_internode(world: &mut World, from: Entity, to: Entity) -> Entity {
-    spawn_link(world, from, to, true)
-}
-
-pub fn spawn_axon_cable(world: &mut World, from: Entity, to: Entity, myelinated: bool) -> Entity {
-    match myelinated {
-        true => spawn_internode(world, from, to),
-        false => spawn_cable(world, from, to, false),
-    }
 }

@@ -1275,7 +1275,7 @@ pub fn run_headless(world: &mut World, duration: Milliseconds) -> Vec<Spike> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elements::{spawn_cable, spawn_compartment, spawn_internode, Element};
+    use crate::elements::{spawn_cable, spawn_compartment, spawn_ending, spawn_internode, Element};
     use crate::examples::EXAMPLE_CATEGORIES;
     use crate::simulation::step_simulation;
     use crate::stimuli::Stimulus;
@@ -1294,7 +1294,7 @@ mod tests {
             })
             .collect();
         for pair in nodes.windows(2) {
-            spawn_cable(world, pair[0], pair[1], false);
+            spawn_cable(world, pair[0], pair[1]);
         }
         nodes
     }
@@ -1309,7 +1309,7 @@ mod tests {
             })
             .collect();
         for pair in nodes.windows(2) {
-            spawn_cable(world, pair[0], pair[1], false);
+            spawn_cable(world, pair[0], pair[1]);
         }
         nodes
     }
@@ -1321,7 +1321,7 @@ mod tests {
         strength: f64,
     ) -> Entity {
         let axon = chain(world, neuron_type, Vec3::new(20.0, 0.0, 0.0), 3);
-        let ending = spawn_cable(world, axon[2], target, true);
+        let ending = spawn_ending(world, axon[2], target);
         world.get::<&mut Connection>(ending).unwrap().strength = strength;
         axon[0]
     }
@@ -1913,9 +1913,9 @@ mod tests {
     fn neuron_with_axon(world: &mut World, compartments: usize) -> (Entity, Vec<Entity>, Entity) {
         let neuron = soma(world, Vec3::ZERO);
         let axon = chain(world, EXCITATORY, Vec3::Z * SEGMENT_LENGTH, compartments);
-        spawn_cable(world, neuron, axon[0], false);
+        spawn_cable(world, neuron, axon[0]);
         let target = soma(world, Vec3::Z * SEGMENT_LENGTH * (compartments + 1) as f32);
-        spawn_cable(world, axon[compartments - 1], target, true);
+        spawn_ending(world, axon[compartments - 1], target);
         (neuron, axon, target)
     }
 

@@ -7,6 +7,7 @@ use hecs::{Entity, World};
 use crate::components::*;
 use crate::constants::{INTERNODE_LENGTH, SEGMENT_LENGTH};
 use crate::elements::{spawn_axon_cable, spawn_compartment, spawn_dendrite_compartment};
+use crate::simulation::model::Myelination;
 
 use super::history::Recording;
 
@@ -400,9 +401,8 @@ fn fit(free: &[bool], pairs: &[(usize, usize)], fixed: &[DVec2], guide: &[DVec2]
 }
 
 fn runs<'a>(world: &World, chain: &'a [Entity]) -> Vec<&'a [Entity]> {
-    let myelinated = |cable: &Entity| world.satisfies::<&Myelin>(*cable);
     chain
-        .chunk_by(|a, b| myelinated(a) == myelinated(b))
+        .chunk_by(|&a, &b| Myelination::of(world, a) == Myelination::of(world, b))
         .collect()
 }
 
@@ -431,13 +431,16 @@ fn resample(world: &mut World, recording: &mut Recording, chain: &[Entity]) -> b
     } else {
         2
     };
-    let myelinated = chain.iter().any(|&cable| world.satisfies::<&Myelin>(cable));
+    let myelination = match chain.iter().any(|&cable| world.satisfies::<&Myelin>(cable)) {
+        true => Myelination::Myelinated,
+        false => Myelination::Bare,
+    };
     let axon = chain
         .iter()
         .any(|&cable| world.satisfies::<&ConductanceSynapse>(cable));
-    let spacing = match myelinated {
-        true => INTERNODE_LENGTH,
-        false => SEGMENT_LENGTH,
+    let spacing = match myelination {
+        Myelination::Myelinated => INTERNODE_LENGTH,
+        Myelination::Bare => SEGMENT_LENGTH,
     };
     let segments = ((length / spacing).round() as usize).clamp(fewest, MOST_SEGMENTS);
     if segments == chain.len() {
@@ -467,7 +470,7 @@ fn resample(world: &mut World, recording: &mut Recording, chain: &[Entity]) -> b
     }
     let mut previous = nodes[kept];
     for &compartment in &added {
-        spawn_axon_cable(world, previous, compartment, myelinated);
+        spawn_axon_cable(world, previous, compartment, myelination);
         previous = compartment;
     }
     let last = chain[chain.len() - 1];
