@@ -12,7 +12,7 @@ use crate::gui::{
     self, AttachBurst, AttachRing, HoldRing, Look, LoupeCorner, LoupeFocus, LoupeView, Subject,
     LOUPE_DELAY, LOUPE_SNAP, WAITING,
 };
-use crate::input::{self, Mouse};
+use crate::input::{self, Mouse, Pointing};
 use crate::rendering::ghost::{self, GHOST_HEIGHT};
 use crate::rendering::{Ghost, LandingGhost, Theme};
 use crate::tools::Tool;
@@ -52,6 +52,13 @@ pub struct Pointer<'a> {
 }
 
 impl Pointer<'_> {
+    fn pointing(&self) -> Pointing {
+        match self.touch_input {
+            true => Pointing::Touch,
+            false => Pointing::Mouse,
+        }
+    }
+
     fn hover_anchor(&self, application: &visula::Application) -> Option<(Element, Vec3)> {
         if self.touch_input || self.mouse.left_down() {
             return None;
@@ -197,7 +204,7 @@ impl Feedback {
             if let Some((element, anchor)) = pointer.hover_anchor(application) {
                 self.ghost
                     .get_or_insert_with(|| Ghost::new(element, anchor))
-                    .follow(element, anchor, 1.0, false, elapsed.0 as f32);
+                    .follow(element, anchor, 1.0, Pointing::Mouse, elapsed.0 as f32);
                 return;
             }
         }
@@ -205,13 +212,13 @@ impl Feedback {
             self.ghost = None;
             return;
         };
-        let offset = ghost::offset_points(pointer.touch_input) * application.window.scale_factor();
+        let offset = ghost::offset_points(pointer.pointing()) * application.window.scale_factor();
         let above = PhysicalPosition::new(position.x, position.y - offset);
         let anchor = camera::position_at_height(application, above, GHOST_HEIGHT);
         let way = pointer.way_to_next(application).unwrap_or(0.0);
         self.ghost
             .get_or_insert_with(|| Ghost::new(element, anchor))
-            .follow(element, anchor, way, pointer.touch_input, elapsed.0 as f32);
+            .follow(element, anchor, way, pointer.pointing(), elapsed.0 as f32);
     }
 
     pub fn shows_loupe(&self, pointer: &Pointer) -> bool {

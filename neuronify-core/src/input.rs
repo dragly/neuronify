@@ -39,6 +39,12 @@ pub fn midpoint([a, b]: [PhysicalPosition<f64>; 2]) -> PhysicalPosition<f64> {
     PhysicalPosition::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointing {
+    Mouse,
+    Touch,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mouse {
     pub position: Option<PhysicalPosition<f64>>,
