@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use glam::{Quat, Vec2, Vec3};
 
@@ -469,13 +470,27 @@ struct Layout {
 struct Search {
     options: Vec<Vec<Route>>,
     chosen: Vec<usize>,
-    pieces: HashMap<usize, (Vec<Vec3>, f32)>,
-    pairs: HashMap<(usize, usize), f32>,
+    pieces: HashMap<Piece, Rc<WirePath>>,
+    pairs: HashMap<(Piece, Piece), f32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Piece {
+    wire: usize,
+    option: usize,
+    lane: usize,
+    detour: usize,
+}
+
+struct WirePath {
+    piece: Piece,
+    corners: Vec<Vec3>,
+    cost: f32,
 }
 
 struct Placement {
     choice: Vec<usize>,
-    pieces: Vec<usize>,
+    paths: Vec<Rc<WirePath>>,
     total: f32,
 }
 
@@ -625,64 +640,72 @@ fn settle(
         pairs,
     } = search;
     let wires = options.len();
-    let most = options.iter().map(Vec::len).max().unwrap_or(0);
-    let mut foreign_costs: HashMap<usize, f32> = HashMap::new();
-    let mut evaluate = |choice: &[usize]| -> (Vec<usize>, f32) {
-        let routes = picked(options, choice);
+    let mut foreign_costs: HashMap<Piece, f32> = HashMap::new();
+    let mut evaluate = |choice: Vec<usize>| -> Placement {
+        let routes = picked(options, &choice);
         let lanes = meter.lanes(&routes);
         let detours = meter.detours(&routes);
-        let placed: Vec<usize> = (0..wires)
+        let placed: Vec<Rc<WirePath>> = (0..wires)
             .map(|wire| {
-                ((wire * most + choice[wire]) * wires + lanes[wire]) * wires + detours[wire]
+                let piece = Piece {
+                    wire,
+                    option: choice[wire],
+                    lane: lanes[wire],
+                    detour: detours[wire],
+                };
+                let path = pieces.entry(piece).or_insert_with(|| {
+                    let corners =
+                        meter.wire_corners(wire, routes[wire], lanes[wire], detours[wire], neurons);
+                    let cost = path_cost(
+                        &corners,
+                        meter.starts[wire].1,
+                        &meter.frame,
+                        &others,
+                        neurons,
+                    );
+                    Rc::new(WirePath {
+                        piece,
+                        corners,
+                        cost,
+                    })
+                });
+                Rc::clone(path)
             })
             .collect();
         let mut total = 0.0;
-        for (wire, &piece) in placed.iter().enumerate() {
-            let (path, own) = pieces.entry(piece).or_insert_with(|| {
-                let path =
-                    meter.wire_corners(wire, routes[wire], lanes[wire], detours[wire], neurons);
-                let own = path_cost(&path, meter.starts[wire].1, &meter.frame, &others, neurons);
-                (path, own)
-            });
-            total += *own
-                + *foreign_costs.entry(piece).or_insert_with(|| {
+        for path in &placed {
+            total += path.cost
+                + *foreign_costs.entry(path.piece).or_insert_with(|| {
                     foreign
                         .iter()
-                        .map(|other| pair_cost(path, other, FOREIGN_CROSSING_COST))
+                        .map(|other| pair_cost(&path.corners, other, FOREIGN_CROSSING_COST))
                         .sum()
                 });
         }
-        for (wire, &first) in placed.iter().enumerate() {
-            for &second in &placed[wire + 1..] {
-                total += *pairs.entry((first, second)).or_insert_with(|| {
-                    match (pieces.get(&first), pieces.get(&second)) {
-                        (Some((first, _)), Some((second, _))) => {
-                            pair_cost(first, second, CROSSING_COST)
-                        }
-                        _ => 0.0,
-                    }
-                });
+        for (wire, first) in placed.iter().enumerate() {
+            for second in &placed[wire + 1..] {
+                total += *pairs
+                    .entry((first.piece, second.piece))
+                    .or_insert_with(|| pair_cost(&first.corners, &second.corners, CROSSING_COST));
             }
         }
-        (placed, total)
+        Placement {
+            choice,
+            paths: placed,
+            total,
+        }
     };
-    let (placed, total) = evaluate(chosen);
-    let mut current = Placement {
-        choice: chosen.clone(),
-        pieces: placed,
-        total,
-    };
+    let mut current = evaluate(chosen.clone());
     let mut changed = false;
     for group in 0..=wires {
         let mut best: Option<Placement> = None;
         for choice in trials(group, options, &current.choice) {
-            let (placed, total) = evaluate(&choice);
-            if best.as_ref().is_none_or(|best| total < best.total - 1e-3) {
-                best = Some(Placement {
-                    choice,
-                    pieces: placed,
-                    total,
-                });
+            let trial = evaluate(choice);
+            if best
+                .as_ref()
+                .is_none_or(|best| trial.total < best.total - 1e-3)
+            {
+                best = Some(trial);
             }
         }
         if let Some(best) = best.filter(|best| best.total < current.total - 1e-3) {
@@ -691,9 +714,9 @@ fn settle(
         }
     }
     paths[index] = current
-        .pieces
+        .paths
         .iter()
-        .filter_map(|&piece| pieces.get(&piece).map(|(path, _)| path.clone()))
+        .map(|path| path.corners.clone())
         .collect();
     *chosen = current.choice;
     changed
