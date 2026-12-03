@@ -19,7 +19,7 @@ use crate::rendering::Theme;
 use crate::settings::Setting;
 use crate::simulation::model::has_dendrites;
 use crate::stimuli::Stimulus;
-use crate::tools::Tool;
+use crate::tools::{Morphology, Tool};
 
 use super::icons::{paint_icon, paint_tool, Icon};
 use super::sheet::{self, Sheet, HANDLE_HEIGHT};
@@ -332,7 +332,14 @@ fn header(ui: &mut Ui, chrome: &Chrome, theme: Theme, tool: Tool, name: &str) ->
         pos2(row.left(), row.center().y - HEADER_GLYPH / 2.0),
         Vec2::splat(HEADER_GLYPH),
     );
-    paint_tool(ui.painter(), tool, glyph, theme, chrome.text, false);
+    paint_tool(
+        ui.painter(),
+        tool,
+        glyph,
+        theme,
+        chrome.text,
+        Morphology::Point,
+    );
     ui.painter().text(
         pos2(glyph.right() + 10.0, row.center().y),
         Align2::LEFT_CENTER,

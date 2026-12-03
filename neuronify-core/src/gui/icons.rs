@@ -7,7 +7,7 @@ use glam::Vec3;
 use crate::elements::Element;
 use crate::rendering::colors::{adaptation_gauge_color, burst_gauge_color, paler, terminal_color};
 use crate::rendering::Theme;
-use crate::tools::{ConnectionMode, Tool};
+use crate::tools::{ConnectionMode, Morphology, Tool};
 
 use super::style::Chrome;
 
@@ -416,12 +416,12 @@ pub(crate) fn arc(center: Pos2, radius: f32, from: f32, to: f32) -> Vec<Pos2> {
         .collect()
 }
 
-pub fn paint_morphology(painter: &Painter, compartments: bool, rect: Rect, theme: Theme) {
+pub fn paint_morphology(painter: &Painter, morphology: Morphology, rect: Rect, theme: Theme) {
     let excitatory = linear(theme.palette().excitatory);
     let scale = (rect.width() / MORPHOLOGY_GRID.x).min(rect.height() / MORPHOLOGY_GRID.y);
     let origin = rect.center() - MORPHOLOGY_GRID / 2.0 * scale;
     let at = |(x, y): (f32, f32)| origin + vec2(x, y) * scale;
-    if !compartments {
+    if let Morphology::Point = morphology {
         let [start, bend, end] = [(19.5, 14.0), (32.0, 3.5), (43.5, 12.5)].map(at);
         let curve: Vec<Pos2> = (0..=SPHERE_STEPS)
             .map(|step| {
@@ -492,10 +492,10 @@ pub fn paint_tool(
     rect: Rect,
     theme: Theme,
     color: Color32,
-    compartments: bool,
+    morphology: Morphology,
 ) {
     match tool {
-        Tool::Place(element) if compartments && element.is_neuron() => {
+        Tool::Place(element) if morphology == Morphology::Compartmental && element.is_neuron() => {
             paint_compartmental(painter, element, rect, theme, color)
         }
         _ => paint_glyph(painter, tool, rect, theme, color),

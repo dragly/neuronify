@@ -133,6 +133,31 @@ pub enum ConnectionMode {
 
 impl Setting for ConnectionMode {}
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Morphology {
+    #[default]
+    Point,
+    Compartmental,
+}
+
+impl Morphology {
+    pub const ALL: [Morphology; 2] = [Morphology::Point, Morphology::Compartmental];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Morphology::Point => "Point neurons",
+            Morphology::Compartmental => "Compartmental neurons",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Morphology::Point => "Drag from a neuron to connect it to another.",
+            Morphology::Compartmental => "Drag from a neuron or dendrite to grow an axon.",
+        }
+    }
+}
+
 impl ConnectionMode {
     pub fn dwell(self) -> Seconds {
         match self {

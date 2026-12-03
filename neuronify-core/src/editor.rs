@@ -25,8 +25,8 @@ use crate::stimuli::visual_input::{
 use crate::stimuli::{edge_toward, framed_size, CurrentClamp, GeneratorDynamics, Stimulus};
 use crate::tips::{tip_at, way_out};
 use crate::tools::{
-    ConnectionHint, ConnectionMode, ConnectionOffer, ConnectionTool, Stimulation, StimulationTool,
-    Tool,
+    ConnectionHint, ConnectionMode, ConnectionOffer, ConnectionTool, Morphology, Stimulation,
+    StimulationTool, Tool,
 };
 use attach::{cable_spot, Spot};
 use drag::Drag;
@@ -79,7 +79,7 @@ struct Dwell {
 #[derive(Default)]
 pub struct Editor {
     pub tool: Tool,
-    pub compartments: bool,
+    pub morphology: Morphology,
     pub stimulation: Stimulation,
     pub selection: Option<Entity>,
     pub touch_reach: f32,
@@ -487,7 +487,7 @@ impl Editor {
     pub fn forget_world(&mut self) {
         *self = Editor {
             tool: self.tool,
-            compartments: self.compartments,
+            morphology: self.morphology,
             connected_earlier: self.connected_earlier + self.connected.len(),
             ..Default::default()
         };
@@ -834,7 +834,8 @@ impl Editor {
     }
 
     fn grows_axon(&self, world: &World, from: Entity) -> bool {
-        self.compartments && world.satisfies::<hecs::Or<&LeakyNeuron, &Compartment>>(from)
+        self.morphology == Morphology::Compartmental
+            && world.satisfies::<hecs::Or<&LeakyNeuron, &Compartment>>(from)
     }
 
     fn add(
@@ -860,10 +861,9 @@ impl Editor {
     }
 
     fn press_to_add(&mut self, world: &mut World, element: Element, position: Vec3) {
-        let candidates = if self.compartments {
-            axon_sources(world)
-        } else {
-            sources(world)
+        let candidates = match self.morphology {
+            Morphology::Compartmental => axon_sources(world),
+            Morphology::Point => sources(world),
         };
         let connection = start_connection(candidates, position)
             .or_else(|| self.pull_offer(world, position))
@@ -911,7 +911,7 @@ impl Editor {
 
     fn spread(&self, world: &World, element: Element, position: Vec3) -> Option<f32> {
         let previous = self.previous_creation?;
-        if element.is_neuron() && self.compartments {
+        if element.is_neuron() && self.morphology == Morphology::Compartmental {
             return dendrite_spread(world, previous, position);
         }
         let at = world.get::<&Position>(previous).ok()?.position;
@@ -936,7 +936,7 @@ impl Editor {
                 painted,
             });
         }
-        if element.is_neuron() && self.compartments {
+        if element.is_neuron() && self.morphology == Morphology::Compartmental {
             spawn_dendrites(world, entity);
         }
         if element == Element::Note {
