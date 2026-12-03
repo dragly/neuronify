@@ -435,7 +435,7 @@ pub fn growing_axon(
     end: Vec3,
     palette: &Palette,
 ) -> Option<Scene> {
-    growing(world, from, (start, end), false, palette)
+    growing(world, from, start, end, Growth::Axon, palette)
 }
 
 pub fn growing_ending(
@@ -463,7 +463,8 @@ pub fn bead_ending(
         world,
         bead.from,
         bead.onto,
-        (bead.at, bead.radius),
+        bead.at,
+        bead.radius,
         palette,
         time,
     )?;
@@ -481,14 +482,21 @@ pub fn growing_dendrite(
     end: Vec3,
     palette: &Palette,
 ) -> Option<Scene> {
-    growing(world, from, (start, end), true, palette)
+    growing(world, from, start, end, Growth::Dendrite, palette)
+}
+
+#[derive(Clone, Copy)]
+enum Growth {
+    Axon,
+    Dendrite,
 }
 
 fn growing(
     world: &hecs::World,
     from: Entity,
-    (start, end): (Vec3, Vec3),
-    dendrite: bool,
+    start: Vec3,
+    end: Vec3,
+    growth: Growth,
     palette: &Palette,
 ) -> Option<Scene> {
     if start.distance(end) < MIN_GROWN_LENGTH {
@@ -497,8 +505,8 @@ fn growing(
     let source = world.entity(from).ok()?;
     let neuron_type = *source.get::<&NeuronType>()?;
     let display = NeuronDisplay::of(world);
-    let (tip, start_radius, end_radius) = match dendrite {
-        true => {
+    let (tip, start_radius, end_radius) = match growth {
+        Growth::Dendrite => {
             let diameter = dendrite_diameter(world, [Some(start), Some(end)]);
             let end_radius = drawn_radius(diameter, &display);
             let start_radius = match source.has::<Compartment>() {
@@ -511,7 +519,7 @@ fn growing(
                 end_radius,
             )
         }
-        false => {
+        Growth::Axon => {
             let preparation = Preparation::of(world);
             let end_radius = axon_radius(&display, preparation);
             let start_radius = match source.has::<Compartment>() {

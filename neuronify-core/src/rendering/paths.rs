@@ -279,7 +279,8 @@ pub fn ending_path_to(
     world: &hecs::World,
     from: Entity,
     onto: Entity,
-    (end, radius): (Vec3, f32),
+    end: Vec3,
+    radius: f32,
     palette: &Palette,
     time: Milliseconds,
 ) -> Option<ConnectionPath> {
