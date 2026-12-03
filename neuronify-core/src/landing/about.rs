@@ -53,11 +53,16 @@ pub enum AboutChoice {
     Back,
 }
 
+struct Icon {
+    pixels: usize,
+    texture: TextureHandle,
+}
+
 pub struct AboutScreen {
     version: &'static str,
     license_shown: bool,
     third_party: ThirdPartyLicenses,
-    icon: Option<(usize, TextureHandle)>,
+    icon: Option<Icon>,
 }
 
 enum ThirdPartyLicenses {
@@ -208,15 +213,15 @@ impl AboutScreen {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_SIZE), Sense::hover());
         let pixels_per_point = ui.ctx().pixels_per_point();
         let pixels = (ICON_SIZE * pixels_per_point).round() as usize;
-        if self.icon.as_ref().is_none_or(|(size, _)| *size != pixels) {
-            self.icon = app_icon::image(pixels).map(|image| {
-                let texture = ui
+        if self.icon.as_ref().is_none_or(|icon| icon.pixels != pixels) {
+            self.icon = app_icon::image(pixels).map(|image| Icon {
+                pixels,
+                texture: ui
                     .ctx()
-                    .load_texture("app icon", image, TextureOptions::LINEAR);
-                (pixels, texture)
+                    .load_texture("app icon", image, TextureOptions::LINEAR),
             });
         }
-        if let Some((_, texture)) = &self.icon {
+        if let Some(Icon { texture, .. }) = &self.icon {
             let shown = Rect::from_min_size(
                 rect.min.round_to_pixels(pixels_per_point),
                 Vec2::splat(pixels as f32 / pixels_per_point),
