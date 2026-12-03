@@ -141,7 +141,7 @@ fn dragging_a_new_note_moves_it() {
 fn only_neurons_grow_dendrites() {
     let mut world = World::new();
     let mut editor = editor(Tool::Place(Element::Stimulus(Stimulus::CurrentSource)));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     drag(&mut editor, &mut world, &[at(0.0, 0.0)]);
     assert_eq!(count::<Dendrite>(&world), 0);
 
@@ -157,7 +157,7 @@ fn with_compartments_an_inhibitory_generator_connects_with_a_synapse() {
     world.insert_one(generator, NeuronType::Inhibitory).unwrap();
     let target = neuron(&mut world, at(0.0, 10.0));
     let mut editor = editor(Tool::StaticConnection);
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     drag(&mut editor, &mut world, &[at(0.0, 0.5), at(0.0, 9.5)]);
 
     assert!(connected(&world, generator, target));
@@ -233,7 +233,7 @@ fn axons_end_on_the_dendrite_they_are_released_on() {
 #[test]
 fn with_compartments_the_add_tools_end_axons_on_dendrites_too() {
     let mut adding = editor(Tool::Place(Element::ExcitatoryNeuron));
-    adding.compartments = true;
+    adding.morphology = Morphology::Compartmental;
     let (world, _, target) = axon_released_on_a_dendrite(adding);
     assert!(compartment_tree(&world, target).contains(&single_ending(&world).to));
     assert_eq!(count::<LeakyNeuron>(&world), 2);
@@ -1411,10 +1411,10 @@ fn painting_neurons_lasts_until_release() {
 
 #[test]
 fn the_way_to_the_next_painted_neuron_fills_until_it_is_placed_and_reported() {
-    for compartments in [false, true] {
+    for morphology in Morphology::ALL {
         let mut world = World::new();
         let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-        editor.compartments = compartments;
+        editor.morphology = morphology;
         assert_eq!(editor.way_to_next(&world, at(0.0, 0.0)), None);
         editor.edit(&mut world, at(0.0, 0.0));
         let pressed = editor.take_placed_neuron();
@@ -1427,7 +1427,7 @@ fn the_way_to_the_next_painted_neuron_fills_until_it_is_placed_and_reported() {
             editor.move_held();
             editor.edit(&mut world, position);
             let placed = count::<LeakyNeuron>(&world) > neurons;
-            assert_eq!(placed, way >= 1.0, "{compartments} {step}: {way}");
+            assert_eq!(placed, way >= 1.0, "{morphology:?} {step}: {way}");
             let painted = editor.take_placed_neuron();
             assert!(painted.is_none_or(|placed| placed.painted));
             let painted_at =
@@ -1435,15 +1435,15 @@ fn the_way_to_the_next_painted_neuron_fills_until_it_is_placed_and_reported() {
             assert_eq!(
                 painted_at,
                 placed.then_some(position),
-                "{compartments} {step}"
+                "{morphology:?} {step}"
             );
             match placed {
                 true => assert_eq!(editor.way_to_next(&world, position), Some(0.0)),
-                false => assert!(way > previous, "{compartments} {step}: {way}"),
+                false => assert!(way > previous, "{morphology:?} {step}: {way}"),
             }
             previous = editor.way_to_next(&world, position).unwrap();
         }
-        assert!(count::<LeakyNeuron>(&world) >= 3, "{compartments}");
+        assert!(count::<LeakyNeuron>(&world) >= 3, "{morphology:?}");
         editor.release(&world);
         assert_eq!(editor.way_to_next(&world, at(0.0, 0.0)), None);
     }
@@ -1475,7 +1475,7 @@ fn a_growing_axon_reaches_from_its_last_compartment_to_the_pointer() {
     let mut world = World::new();
     let source = neuron(&mut world, at(0.0, 0.0));
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     editor.edit(&mut world, at(0.0, 0.5));
     editor.edit(&mut world, at(0.0, 1.5));
     assert_eq!(
@@ -1519,7 +1519,7 @@ fn with_compartments_dragging_from_a_neuron_while_adding_grows_an_axon() {
     let source = neuron(&mut world, at(0.0, 0.0));
     let target = neuron(&mut world, at(0.0, 20.0));
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     let path: Vec<Vec3> = (0..=40).map(|step| at(0.0, step as f32 * 0.5)).collect();
     editor.edit(&mut world, path[0]);
     editor.edit(&mut world, path[10]);
@@ -1535,7 +1535,7 @@ fn with_compartments_dragging_from_a_neuron_while_adding_grows_an_axon() {
 fn with_compartments_dragging_from_near_a_dendrite_grows_an_axon_from_it() {
     let mut world = World::new();
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     drag(&mut editor, &mut world, &[at(0.0, 0.0)]);
     let (_, tip) = positions_with::<Dendrite>(&world)
         .into_iter()
@@ -1583,7 +1583,7 @@ fn with_compartments_inputs_still_connect_directly() {
     let mut editor = editor(Tool::Place(Element::Stimulus(
         Stimulus::RegularSpikeGenerator,
     )));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     let path: Vec<Vec3> = (0..=20).map(|step| at(0.0, step as f32 * 0.5)).collect();
     drag(&mut editor, &mut world, &path);
     let generators = positions_with::<RegularSpikeGenerator>(&world);
@@ -1626,7 +1626,7 @@ fn painted_neurons_keep_their_dendrites_apart() {
     ] {
         let mut world = World::new();
         let mut editor = editor(Tool::Place(element));
-        editor.compartments = true;
+        editor.morphology = Morphology::Compartmental;
         let path: Vec<Vec3> = (0..=200)
             .map(|step| direction * step as f32 * 0.5)
             .collect();
@@ -1719,17 +1719,17 @@ fn offered_on_a_new_neuron(editor: &mut Editor, world: &mut World) -> bool {
 
 #[test]
 fn a_lone_neuron_offers_no_connection_until_something_else_is_added() {
-    for compartments in [false, true] {
+    for morphology in Morphology::ALL {
         let mut world = World::new();
         let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-        editor.compartments = compartments;
+        editor.morphology = morphology;
         for tap in [at(0.0, 0.0), at(0.5, 0.0)] {
             let offered = offered_after_tapping(&mut editor, &mut world, tap);
-            assert!(!offered, "{compartments} {tap}");
+            assert!(!offered, "{morphology:?} {tap}");
         }
         Stimulus::TouchSensor.spawn(&mut world, at(-20.0, -20.0));
         let offered = offered_after_tapping(&mut editor, &mut world, at(0.5, 0.0));
-        assert!(offered, "{compartments}");
+        assert!(offered, "{morphology:?}");
     }
 }
 
@@ -1877,7 +1877,7 @@ fn undo_puts_back_an_element_moved_while_adding() {
 fn erasing_removes_what_is_under_the_pointer() {
     let mut world = World::new();
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     drag(&mut editor, &mut world, &[at(0.0, 0.0)]);
     let a = world
         .query::<(Entity, &LeakyNeuron)>()
@@ -1920,7 +1920,7 @@ fn erasing_leaves_connections_that_are_hidden() {
 fn erasing_the_selection_takes_its_dendrites_and_connections_but_leaves_its_voltmeter() {
     let mut world = World::new();
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     drag(&mut editor, &mut world, &[at(0.0, 0.0)]);
     let a = world
         .query::<(Entity, &LeakyNeuron)>()
@@ -2645,7 +2645,7 @@ fn a_running_axon_rests_at_the_new_resting_potential_after_a_switch() {
 fn dendrites_move_along_with_a_dragged_neuron() {
     let mut world = World::new();
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     drag(&mut editor, &mut world, &[at(0.0, 0.0)]);
     let before: Vec<(Entity, Vec3)> = positions_with::<Dendrite>(&world);
 
@@ -3015,7 +3015,7 @@ fn entities(world: &World) -> HashSet<Entity> {
 fn undo_brings_back_what_was_erased() {
     let mut world = World::new();
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     drag(&mut editor, &mut world, &[at(0.0, 0.0)]);
     let a = world
         .query::<(Entity, &LeakyNeuron)>()
@@ -3090,7 +3090,7 @@ fn step(editor: &mut Editor, world: &mut World, tool: Tool, path: &[Vec3]) -> La
 fn undo_and_redo_step_through_every_kind_of_edit() {
     let mut world = World::new();
     let mut editor = editor(Tool::Edit);
-    editor.compartments = true;
+    editor.morphology = Morphology::Compartmental;
     let excitatory = Tool::Place(Element::ExcitatoryNeuron);
     let mut layouts = vec![layout(&world)];
     let edits: [(Tool, &[Vec3]); 8] = [

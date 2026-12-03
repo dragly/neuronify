@@ -14,7 +14,7 @@ use crate::editor::Editor;
 use crate::elements::Element;
 use crate::rendering::Theme;
 use crate::settings::Setting;
-use crate::tools::{ConnectionMode, Tool, ToolGroup};
+use crate::tools::{ConnectionMode, Morphology, Tool, ToolGroup};
 
 use super::icons::{paint_connection_mode, paint_icon, paint_morphology, paint_tool, Icon};
 use super::inspector::logarithmic_parameter;
@@ -57,19 +57,6 @@ const CARD_PICTURE: Vec2 = vec2(80.0, 40.0);
 const TOUCH_CURRENTS: (RangeInclusive<Nanoamperes>, Nanoamperes) =
     (Nanoamperes(0.0)..=Nanoamperes(1.0), Nanoamperes(0.01));
 const STIMULUS_HINT: &str = "Press and drag to place a stimulus and connect it to a neuron.";
-const MORPHOLOGIES: [(bool, &str, &str); 2] = [
-    (
-        false,
-        "Point neurons",
-        "Drag from a neuron to connect it to another.",
-    ),
-    (
-        true,
-        "Compartmental neurons",
-        "Drag from a neuron or dendrite to grow an axon.",
-    ),
-];
-
 const CONNECTION_MODES: [(ConnectionMode, &str, &str); 3] = [
     (ConnectionMode::One, "Single", "Connect to a single neuron"),
     (
@@ -323,7 +310,7 @@ impl Rail {
                                             Slot::Group(group) => {
                                                 let shown = self.shown_for(group, editor.tool);
                                                 let on = group.tools().contains(&editor.tool);
-                                                let compartments = editor.compartments;
+                                                let morphology = editor.morphology;
                                                 let response = item(
                                                     ui,
                                                     chrome,
@@ -332,12 +319,8 @@ impl Rail {
                                                     true,
                                                     |painter, rect, color| {
                                                         paint_tool(
-                                                            painter,
-                                                            shown,
-                                                            rect,
-                                                            theme,
-                                                            color,
-                                                            compartments,
+                                                            painter, shown, rect, theme, color,
+                                                            morphology,
                                                         )
                                                     },
                                                 )
@@ -474,19 +457,15 @@ impl Rail {
                     };
                     heading(ui, chrome, group.label(), ROW_INSET);
                     match group {
-                        ToolGroup::Neurons => morphology_picker(
-                            ui,
-                            chrome,
-                            theme,
-                            &mut editor.compartments,
-                            ROW_INSET,
-                        ),
+                        ToolGroup::Neurons => {
+                            morphology_picker(ui, chrome, theme, &mut editor.morphology, ROW_INSET)
+                        }
                         ToolGroup::Stimuli => hint(ui, chrome, STIMULUS_HINT, ROW_INSET),
                         ToolGroup::Connections | ToolGroup::Meters => {}
                     }
                     for &tool in group.tools() {
                         let on = editor.tool == tool;
-                        if option(ui, chrome, theme, tool, on, editor.compartments).clicked() {
+                        if option(ui, chrome, theme, tool, on, editor.morphology).clicked() {
                             self.choose(editor, tool);
                         }
                     }
@@ -769,7 +748,7 @@ impl Rail {
                                         ui,
                                         chrome,
                                         theme,
-                                        &mut editor.compartments,
+                                        &mut editor.morphology,
                                         0.0,
                                     ),
                                     Some(ToolGroup::Stimuli) => {
@@ -792,7 +771,7 @@ impl Rail {
                                                 tool,
                                                 size,
                                                 editor.tool == tool,
-                                                editor.compartments,
+                                                editor.morphology,
                                             )
                                             .clicked()
                                             {
@@ -816,27 +795,24 @@ fn morphology_picker(
     ui: &mut Ui,
     chrome: &Chrome,
     theme: Theme,
-    compartments: &mut bool,
+    chosen: &mut Morphology,
     inset: f32,
 ) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = CARD_GAP;
         let width = (ui.available_width() - CARD_GAP) / 2.0;
-        let names = MORPHOLOGIES.map(|(_, label, _)| card_name(ui, chrome, label, width));
+        let names =
+            Morphology::ALL.map(|morphology| card_name(ui, chrome, morphology.name(), width));
         let tallest = names.iter().map(|name| name.size().y).fold(0.0, f32::max);
         let size = vec2(width, CARD_PICTURE.y + tallest + 4.0 * CARD_SPACING);
-        for ((value, _, _), name) in MORPHOLOGIES.into_iter().zip(names) {
-            let on = *compartments == value;
-            if morphology_card(ui, chrome, theme, value, name, size, on).clicked() {
-                *compartments = value;
+        for (morphology, name) in Morphology::ALL.into_iter().zip(names) {
+            let on = *chosen == morphology;
+            if morphology_card(ui, chrome, theme, morphology, name, size, on).clicked() {
+                *chosen = morphology;
             }
         }
     });
-    let text = MORPHOLOGIES
-        .iter()
-        .find(|(value, _, _)| value == compartments)
-        .map_or("", |(_, _, hint)| hint);
-    hint(ui, chrome, text, inset);
+    hint(ui, chrome, chosen.hint(), inset);
 }
 
 fn stimulation_settings(ui: &mut Ui, chrome: &Chrome, editor: &mut Editor) {
@@ -886,7 +862,7 @@ fn morphology_card(
     ui: &mut Ui,
     chrome: &Chrome,
     theme: Theme,
-    compartments: bool,
+    morphology: Morphology,
     name: Arc<Galley>,
     size: Vec2,
     on: bool,
@@ -914,7 +890,7 @@ fn morphology_card(
         ),
         CARD_PICTURE,
     );
-    paint_morphology(painter, compartments, picture, theme);
+    paint_morphology(painter, morphology, picture, theme);
     let label = name.text().to_string();
     painter.galley(
         pos2(rect.center().x, picture.bottom() + CARD_SPACING),
@@ -932,7 +908,7 @@ fn tile(
     tool: Tool,
     size: Vec2,
     on: bool,
-    compartments: bool,
+    morphology: Morphology,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter();
@@ -950,7 +926,7 @@ fn tile(
         ),
         theme,
         chrome.text,
-        compartments,
+        morphology,
     );
     let mut name = LayoutJob::simple(
         tool.name().to_string(),
@@ -1001,7 +977,7 @@ fn show_button(ui: &mut Ui, chrome: &Chrome, theme: Theme, editor: &Editor) -> R
         Rect::from_center_size(rect.center(), Vec2::splat(ITEM_ICON * 0.85)),
         theme,
         chrome.text,
-        editor.compartments,
+        editor.morphology,
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Show tools"));
     response.on_hover_text(format!("Show tools ({})", editor.tool.name()))
@@ -1050,14 +1026,7 @@ fn add_button(ui: &mut Ui, chrome: &Chrome, theme: Theme, editor: &Editor, open:
         false,
         |painter, rect, color| {
             if placing {
-                paint_tool(
-                    painter,
-                    editor.tool,
-                    rect,
-                    theme,
-                    color,
-                    editor.compartments,
-                );
+                paint_tool(painter, editor.tool, rect, theme, color, editor.morphology);
             } else {
                 paint_icon(painter, Icon::Plus, rect, color);
             }
@@ -1122,7 +1091,7 @@ fn tool_item(
 ) -> Response {
     let has_flyout = on && tool == Tool::Stimulate;
     item(ui, chrome, label, on, has_flyout, |painter, rect, color| {
-        paint_tool(painter, tool, rect, theme, color, false)
+        paint_tool(painter, tool, rect, theme, color, Morphology::Point)
     })
 }
 
@@ -1162,7 +1131,7 @@ fn option(
     theme: Theme,
     tool: Tool,
     on: bool,
-    compartments: bool,
+    morphology: Morphology,
 ) -> Response {
     choice(
         ui,
@@ -1170,7 +1139,7 @@ fn option(
         tool.name(),
         tool.description(),
         on,
-        |painter, glyph| paint_tool(painter, tool, glyph, theme, chrome.text, compartments),
+        |painter, glyph| paint_tool(painter, tool, glyph, theme, chrome.text, morphology),
     )
 }
 

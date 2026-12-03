@@ -17,7 +17,7 @@ use crate::stimuli::{
     alternating_current, current_source, receptive_field, regular_spike_generator, visual_input,
     CurrentClamp, Stimulus,
 };
-use crate::tools::{ConnectionMode, Tool};
+use crate::tools::{ConnectionMode, Morphology, Tool};
 use rail::STROKE_ID;
 
 const SCREEN: Vec2 = vec2(1280.0, 800.0);
@@ -427,10 +427,10 @@ fn the_neurons_flyout_chooses_between_point_and_compartmental_neurons() {
     harness.click_text("Neurons");
     assert!(harness.shows("Drag from a neuron to connect it to another."));
     harness.click_text("Compartmental neurons");
-    assert!(harness.editor.compartments);
+    assert_eq!(harness.editor.morphology, Morphology::Compartmental);
     assert!(harness.shows("Drag from a neuron or dendrite to grow an axon."));
     harness.click_text("Point neurons");
-    assert!(!harness.editor.compartments);
+    assert_eq!(harness.editor.morphology, Morphology::Point);
 }
 
 fn stroke_button(harness: &mut Harness) -> Option<Rect> {
@@ -1574,7 +1574,7 @@ fn the_add_sheet_chooses_the_kind_of_neuron_right_under_the_neurons() {
     assert!(height(&harness, "NEURONS") < choice);
     assert!(choice < height(&harness, "Excitatory neuron"));
     harness.click_text("Compartmental neurons");
-    assert!(harness.editor.compartments);
+    assert_eq!(harness.editor.morphology, Morphology::Compartmental);
     assert!(harness.shows("Excitatory neuron"));
 }
 
