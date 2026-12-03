@@ -13,8 +13,14 @@ const FADE: Seconds = Seconds(0.25);
 #[derive(Default)]
 pub struct FireHint {
     stage: Stage,
-    shape: (usize, usize),
+    shape: Shape,
     still_since: Seconds,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Shape {
+    elements: usize,
+    connections: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -53,10 +59,10 @@ impl FireHint {
         if let Stage::Learned = self.stage {
             return;
         }
-        let shape = (
-            world.query::<&Position>().iter().count(),
-            world.query::<&Connection>().iter().count(),
-        );
+        let shape = Shape {
+            elements: world.query::<&Position>().iter().count(),
+            connections: world.query::<&Connection>().iter().count(),
+        };
         if shape != self.shape {
             self.shape = shape;
             self.still_since = now;
