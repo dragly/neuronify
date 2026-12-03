@@ -26,7 +26,7 @@ use crate::components::{
     Celsius, ConnectionDirection, ConnectionView, Hertz, Milliseconds, NeuronDisplay, Preparation,
     Seconds, Setting, Temperature,
 };
-use crate::editor::Editor;
+use crate::editor::{Adjustment, Editor};
 use crate::links;
 use crate::rendering::Theme;
 use crate::tools::Tool;
@@ -368,23 +368,23 @@ pub fn takes_press(application: &visula::Application, position: PhysicalPosition
 fn warm(
     editor: &mut Editor,
     world: &mut World,
-    temperature: Temperature,
-    warmed: bool,
-    settled: bool,
+    warmed: Option<Temperature>,
+    adjustment: Adjustment,
 ) {
     let stored = world.query::<Entity>().with::<&Temperature>().iter().next();
-    let stored = match stored {
-        Some(entity) => entity,
-        None if warmed => world.spawn((Temperature::of(world),)),
-        None => return,
+    let stored = match (stored, warmed) {
+        (Some(entity), _) => entity,
+        (None, Some(_)) => world.spawn((Temperature::of(world),)),
+        (None, None) => return,
     };
-    editor.adjust(world, stored, settled, || {
-        if warmed {
-            if let Ok(mut celsius) = world.get::<&mut Temperature>(stored) {
-                *celsius = temperature;
-            }
+    editor.adjust(world, stored, adjustment, || {
+        let Some(temperature) = warmed else {
+            return false;
+        };
+        if let Ok(mut celsius) = world.get::<&mut Temperature>(stored) {
+            *celsius = temperature;
         }
-        warmed
+        true
     });
 }
 
@@ -727,14 +727,11 @@ fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Control
                     if chosen != preparation {
                         controls.editor.prepare(controls.world, chosen);
                     } else {
-                        let settled = !ui.ctx().egui_wants_keyboard_input()
-                            && !ui.input(|input| input.pointer.any_down());
                         warm(
                             controls.editor,
                             controls.world,
-                            temperature,
-                            warmed,
-                            settled,
+                            warmed.then_some(temperature),
+                            inspector::adjustment(ui.ctx()),
                         );
                     }
                 });

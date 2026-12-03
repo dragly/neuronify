@@ -3233,13 +3233,15 @@ fn adjusting_a_parameter_until_it_settles_is_one_undo_step() {
     let a = neuron(&mut world, at(0.0, 0.0));
     let original = threshold(&world, a);
     let mut editor = editor(Tool::Edit);
-    editor.adjust(&world, a, true, || false);
+    editor.adjust(&world, a, Adjustment::Settled, || false);
     assert!(!editor.can_undo());
 
     for value in [-0.05, -0.045, -0.04] {
-        editor.adjust(&world, a, false, || set_threshold(&world, a, value));
+        editor.adjust(&world, a, Adjustment::Ongoing, || {
+            set_threshold(&world, a, value)
+        });
     }
-    editor.adjust(&world, a, true, || false);
+    editor.adjust(&world, a, Adjustment::Settled, || false);
 
     editor.undo(&mut world);
     assert_eq!(threshold(&world, a), original);
@@ -3254,7 +3256,9 @@ fn an_adjustment_comes_before_the_stroke_that_follows_it() {
     let a = neuron(&mut world, at(0.0, 0.0));
     let original = threshold(&world, a);
     let mut editor = editor(Tool::Place(Element::ExcitatoryNeuron));
-    editor.adjust(&world, a, false, || set_threshold(&world, a, -0.04));
+    editor.adjust(&world, a, Adjustment::Ongoing, || {
+        set_threshold(&world, a, -0.04)
+    });
     drag(&mut editor, &mut world, &[at(10.0, 0.0)]);
 
     editor.undo(&mut world);
@@ -3683,7 +3687,7 @@ fn changes_to_the_circuit_count_as_edits() {
     drag(&mut editor, &mut world, &[at(0.5, 0.0)]);
     editor.tool = Tool::View;
     drag(&mut editor, &mut world, &[at(0.0, 0.0), at(1.0, 0.0)]);
-    editor.adjust(&world, a, true, || false);
+    editor.adjust(&world, a, Adjustment::Settled, || false);
     editor.undo(&mut world);
     assert!(
         !editor.take_edited(),
@@ -3705,7 +3709,9 @@ fn changes_to_the_circuit_count_as_edits() {
     drag(&mut editor, &mut world, &[at(0.0, 20.0)]);
     assert!(editor.take_edited(), "erasing");
 
-    editor.adjust(&world, a, false, || set_threshold(&world, a, -0.05));
+    editor.adjust(&world, a, Adjustment::Ongoing, || {
+        set_threshold(&world, a, -0.05)
+    });
     assert!(editor.take_edited(), "adjusting before it settles");
 
     editor.selection = Some(a);
