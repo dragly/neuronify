@@ -30,6 +30,27 @@ const OBSTACLE_COST: usize = 4;
 const LABEL_COST: usize = 40;
 pub const EMPTY_METER_HINT: &str = "Connect a neuron";
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct LabelText {
+    text: String,
+    placement: Placement,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PlacedLabel {
+    label: LabelText,
+    anchor: Vec3,
+}
+
+impl PlacedLabel {
+    fn new(text: String, placement: Placement, anchor: Vec3) -> PlacedLabel {
+        PlacedLabel {
+            label: LabelText { text, placement },
+            anchor,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Placement {
     Beside(Side),
@@ -350,9 +371,9 @@ pub struct LabelRenderer {
     theme: Theme,
     text: Glyphs,
     atlas: GlyphAtlas,
-    laid: HashMap<(String, Placement), TessellatedGeometry<GlyphVertex>>,
+    laid: HashMap<LabelText, TessellatedGeometry<GlyphVertex>>,
     measures: HashMap<String, Measure>,
-    uploaded: Vec<(String, Placement, Vec3)>,
+    uploaded: Vec<PlacedLabel>,
 }
 
 impl LabelRenderer {
@@ -395,18 +416,18 @@ impl LabelRenderer {
             }
         });
         self.measures
-            .retain(|text, _| placed.iter().any(|(placed, ..)| placed == text));
+            .retain(|text, _| placed.iter().any(|placed| placed.label.text == *text));
         if placed == self.uploaded {
             return;
         }
         let mut geometry = TessellatedGeometry::default();
-        for (text, placement, anchor) in &placed {
-            let key = (text.clone(), *placement);
+        for placed in &placed {
+            let label = &placed.label;
             let laid = self
                 .laid
-                .entry(key)
-                .or_insert_with(|| lay_out(&mut self.atlas, text, *placement));
-            geometry.merge(&translated(laid, *anchor));
+                .entry(label.clone())
+                .or_insert_with(|| lay_out(&mut self.atlas, &label.text, label.placement));
+            geometry.merge(&translated(laid, placed.anchor));
         }
         self.text
             .update_atlas(&application.device, &application.queue, &self.atlas);
@@ -416,11 +437,8 @@ impl LabelRenderer {
             &geometry.vertices,
             &geometry.indices,
         );
-        self.laid.retain(|(text, placement), _| {
-            placed
-                .iter()
-                .any(|(placed, kind, _)| placed == text && kind == placement)
-        });
+        self.laid
+            .retain(|label, _| placed.iter().any(|placed| placed.label == *label));
         self.uploaded = placed;
     }
 
@@ -470,7 +488,7 @@ fn placed_labels(
     world: &hecs::World,
     drawn: &Drawn,
     mut measure: impl FnMut(&str) -> Measure,
-) -> Vec<(String, Placement, Vec3)> {
+) -> Vec<PlacedLabel> {
     let edges = ring_edges(world);
     let labelled: Vec<(String, Vec3, f32)> = world
         .query::<(Entity, &Label, &Position)>()
@@ -492,12 +510,12 @@ fn placed_labels(
             Candidate::new(on_screen(*position), *lift, measure(text), &obstacles)
         })
         .collect();
-    let mut placed: Vec<(String, Placement, Vec3)> = labelled
+    let mut placed: Vec<PlacedLabel> = labelled
         .into_iter()
         .zip(free_sides(&candidates))
         .map(|((text, position, lift), side)| {
             let anchor = position + on_floor(side.outward() * lift);
-            (text, Placement::Beside(side), anchor)
+            PlacedLabel::new(text, Placement::Beside(side), anchor)
         })
         .collect();
     for (meter, kind) in meters(world) {
@@ -505,16 +523,20 @@ fn placed_labels(
         match Frame::of(world, meter) {
             Some(frame) => {
                 for (text, corner) in kind.titles(world, meter, &frame) {
-                    placed.push((text, Placement::TopLeft, corner));
+                    placed.push(PlacedLabel::new(text, Placement::TopLeft, corner));
                 }
                 if empty {
                     let center = frame.point(0.5, 0.5);
-                    placed.push((EMPTY_METER_HINT.to_string(), Placement::Center, center));
+                    placed.push(PlacedLabel::new(
+                        EMPTY_METER_HINT.to_string(),
+                        Placement::Center,
+                        center,
+                    ));
                 }
             }
             None if empty => {
                 if let Ok(position) = world.get::<&Position>(meter) {
-                    placed.push((
+                    placed.push(PlacedLabel::new(
                         EMPTY_METER_HINT.to_string(),
                         Placement::Beside(Side::Above),
                         position.position,
@@ -592,6 +614,9 @@ mod tests {
         };
         let mut atlas = GlyphAtlas::new(NOTE_FONT_DATA).unwrap();
         placed_labels(world, &drawn, |text| measure_label(&mut atlas, text))
+            .into_iter()
+            .map(|placed| (placed.label.text, placed.label.placement, placed.anchor))
+            .collect()
     }
 
     fn side_of(world: &World, neuron: Entity) -> Side {
