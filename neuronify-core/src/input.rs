@@ -148,26 +148,60 @@ pub enum TouchGesture {
     None,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstFinger {
+    Press,
+    Wait,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Down {
+    start: PhysicalPosition<f64>,
+    since: Seconds,
+    second_tap: bool,
+}
+
+impl Down {
+    fn press_delay(self) -> Seconds {
+        match self.second_tap {
+            true => HOLD,
+            false => SECOND_FINGER_DELAY,
+        }
+    }
+
+    fn zooms(self, now: Seconds) -> bool {
+        self.second_tap && now - self.since < HOLD
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Stroke {
-    Still {
-        start: PhysicalPosition<f64>,
-        since: Seconds,
-        second_tap: bool,
-    },
+    Waiting(Down),
+    Still(Down),
     Zoom {
         anchor: PhysicalPosition<f64>,
         last: PhysicalPosition<f64>,
     },
+    Pinch,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Finger {
+    id: u64,
+    location: PhysicalPosition<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Tap {
+    at: PhysicalPosition<f64>,
+    time: Seconds,
 }
 
 #[derive(Debug, Default)]
 pub struct Touches {
-    fingers: Vec<(u64, PhysicalPosition<f64>)>,
-    pinched: bool,
-    waiting: Option<(PhysicalPosition<f64>, Seconds)>,
+    fingers: Vec<Finger>,
     stroke: Option<Stroke>,
-    last_tap: Option<(PhysicalPosition<f64>, Seconds)>,
+    last_tap: Option<Tap>,
 }
 
 impl Touches {
@@ -175,109 +209,134 @@ impl Touches {
         &mut self,
         touch: &Touch,
         now: Seconds,
-        wait: bool,
+        first: FirstFinger,
         scale_factor: f64,
     ) -> TouchGesture {
-        let index = self.fingers.iter().position(|(id, _)| *id == touch.id);
+        let index = self.fingers.iter().position(|finger| finger.id == touch.id);
         match (touch.phase, index) {
             (TouchPhase::Started, None) => {
-                self.fingers.push((touch.id, touch.location));
+                self.fingers.push(Finger {
+                    id: touch.id,
+                    location: touch.location,
+                });
                 match self.fingers.len() {
                     1 => {
-                        let second_tap = self.last_tap.take().is_some_and(|(tap, at)| {
-                            now - at <= DOUBLE_TAP_DELAY
-                                && distance(tap, touch.location) <= DOUBLE_TAP_SLOP * scale_factor
+                        let second_tap = self.last_tap.take().is_some_and(|tap| {
+                            now - tap.time <= DOUBLE_TAP_DELAY
+                                && distance(tap.at, touch.location)
+                                    <= DOUBLE_TAP_SLOP * scale_factor
                         });
-                        self.stroke = Some(Stroke::Still {
+                        let down = Down {
                             start: touch.location,
                             since: now,
                             second_tap,
-                        });
-                        if wait {
-                            self.waiting = Some((touch.location, now));
-                            TouchGesture::None
-                        } else {
-                            TouchGesture::Press(touch.location)
+                        };
+                        match first {
+                            FirstFinger::Wait => {
+                                self.stroke = Some(Stroke::Waiting(down));
+                                TouchGesture::None
+                            }
+                            FirstFinger::Press => {
+                                self.stroke = Some(Stroke::Still(down));
+                                TouchGesture::Press(touch.location)
+                            }
                         }
                     }
-                    2 => {
-                        self.pinched = true;
-                        self.stroke = None;
-                        match self.waiting.take() {
-                            Some(_) => TouchGesture::None,
-                            None => TouchGesture::Cancel,
+                    2 => match self.stroke.replace(Stroke::Pinch) {
+                        Some(Stroke::Waiting(_)) => TouchGesture::None,
+                        Some(Stroke::Still(_) | Stroke::Zoom { .. } | Stroke::Pinch) | None => {
+                            TouchGesture::Cancel
                         }
-                    }
+                    },
                     _ => TouchGesture::None,
                 }
             }
             (TouchPhase::Started, Some(_)) => TouchGesture::None,
             (TouchPhase::Moved, Some(index)) => {
                 let previous = self.pinch_points();
-                self.fingers[index].1 = touch.location;
+                self.fingers[index].location = touch.location;
                 match (previous, self.pinch_points()) {
                     (Some(previous), Some(current)) if index < 2 => {
                         TouchGesture::Pinch { previous, current }
                     }
-                    _ if self.pinched => TouchGesture::None,
                     _ => self.move_stroke(touch.location, now, scale_factor),
                 }
             }
-            (TouchPhase::Ended | TouchPhase::Cancelled, Some(index)) => {
-                let pinch_ended = self.pinched && self.fingers.len() == 2;
-                self.fingers.remove(index);
-                let released = self.fingers.is_empty() && !self.pinched;
-                if self.fingers.is_empty() {
-                    self.pinched = false;
-                }
-                match (self.stroke.take(), touch.phase) {
-                    (Some(Stroke::Zoom { .. }), _) => return TouchGesture::None,
-                    (Some(Stroke::Still { start, since, .. }), TouchPhase::Ended)
-                        if now - since < HOLD =>
-                    {
-                        self.last_tap = Some((start, now));
-                    }
-                    _ => {}
-                }
-                match (released, touch.phase, self.waiting.take()) {
-                    (false, TouchPhase::Ended, _) if pinch_ended => TouchGesture::PinchEnded,
-                    (false, _, _) | (true, TouchPhase::Cancelled, Some(_)) => TouchGesture::None,
-                    (true, TouchPhase::Cancelled, None) => TouchGesture::Cancel,
-                    (true, _, Some((start, _))) => TouchGesture::Tap(start),
-                    (true, _, None) => TouchGesture::Release,
-                }
-            }
+            (TouchPhase::Ended, Some(index)) => self.lift(index, now),
+            (TouchPhase::Cancelled, Some(index)) => self.cancel(index),
             (_, None) => TouchGesture::None,
         }
     }
 
-    pub fn poll(&mut self, now: Seconds) -> TouchGesture {
-        let delay = match self.stroke {
-            Some(Stroke::Still {
-                second_tap: true, ..
-            }) => HOLD,
-            _ => SECOND_FINGER_DELAY,
-        };
-        match self.waiting {
-            Some((start, since)) if now - since >= delay => {
-                self.waiting = None;
-                TouchGesture::Press(start)
+    fn lift(&mut self, index: usize, now: Seconds) -> TouchGesture {
+        let fingers = self.fingers.len();
+        self.fingers.remove(index);
+        match self.stroke.take() {
+            Some(Stroke::Pinch) => {
+                if !self.fingers.is_empty() {
+                    self.stroke = Some(Stroke::Pinch);
+                }
+                match fingers {
+                    2 => TouchGesture::PinchEnded,
+                    _ => TouchGesture::None,
+                }
             }
-            _ => TouchGesture::None,
+            Some(Stroke::Zoom { .. }) => TouchGesture::None,
+            Some(Stroke::Waiting(down)) => {
+                self.remember_tap(down, now);
+                TouchGesture::Tap(down.start)
+            }
+            Some(Stroke::Still(down)) => {
+                self.remember_tap(down, now);
+                TouchGesture::Release
+            }
+            None => TouchGesture::Release,
+        }
+    }
+
+    fn cancel(&mut self, index: usize) -> TouchGesture {
+        self.fingers.remove(index);
+        match self.stroke.take() {
+            Some(Stroke::Pinch) => {
+                if !self.fingers.is_empty() {
+                    self.stroke = Some(Stroke::Pinch);
+                }
+                TouchGesture::None
+            }
+            Some(Stroke::Zoom { .. } | Stroke::Waiting(_)) => TouchGesture::None,
+            Some(Stroke::Still(_)) | None => TouchGesture::Cancel,
+        }
+    }
+
+    fn remember_tap(&mut self, down: Down, now: Seconds) {
+        if now - down.since < HOLD {
+            self.last_tap = Some(Tap {
+                at: down.start,
+                time: now,
+            });
+        }
+    }
+
+    pub fn poll(&mut self, now: Seconds) -> TouchGesture {
+        match self.stroke {
+            Some(Stroke::Waiting(down)) if now - down.since >= down.press_delay() => {
+                self.stroke = Some(Stroke::Still(down));
+                TouchGesture::Press(down.start)
+            }
+            Some(Stroke::Waiting(_) | Stroke::Still(_) | Stroke::Zoom { .. } | Stroke::Pinch)
+            | None => TouchGesture::None,
         }
     }
 
     pub fn may_double_tap(&self, now: Seconds) -> bool {
         match self.stroke {
             Some(Stroke::Zoom { .. }) => true,
-            Some(Stroke::Still {
-                second_tap: true,
-                since,
-                ..
-            }) => now - since < HOLD,
-            _ => self
+            Some(Stroke::Waiting(down) | Stroke::Still(down)) if down.second_tap => {
+                now - down.since < HOLD
+            }
+            Some(Stroke::Waiting(_) | Stroke::Still(_) | Stroke::Pinch) | None => self
                 .last_tap
-                .is_some_and(|(_, at)| now - at <= DOUBLE_TAP_DELAY),
+                .is_some_and(|tap| now - tap.time <= DOUBLE_TAP_DELAY),
         }
     }
 
@@ -298,7 +357,7 @@ impl Touches {
         now: Seconds,
         scale_factor: f64,
     ) -> TouchGesture {
-        let near = |start| distance(start, location) <= TAP_SLOP * scale_factor;
+        let near = |down: Down| distance(down.start, location) <= TAP_SLOP * scale_factor;
         match self.stroke {
             Some(Stroke::Zoom { anchor, last }) => {
                 self.stroke = Some(Stroke::Zoom {
@@ -311,42 +370,33 @@ impl Touches {
                     current: location,
                 }
             }
-            Some(Stroke::Still { start, .. }) if near(start) => self.drag(location),
-            Some(Stroke::Still {
-                since,
-                second_tap: true,
-                ..
-            }) if now - since < HOLD => {
-                self.waiting = None;
+            Some(Stroke::Pinch) => TouchGesture::None,
+            Some(Stroke::Waiting(down)) if near(down) => TouchGesture::None,
+            Some(Stroke::Still(down)) if near(down) => TouchGesture::Drag(location),
+            Some(Stroke::Waiting(down) | Stroke::Still(down)) if down.zooms(now) => {
                 self.stroke = Some(Stroke::Zoom {
                     anchor: location,
                     last: location,
                 });
                 TouchGesture::Cancel
             }
-            _ => {
+            Some(Stroke::Waiting(down)) => {
                 self.stroke = None;
-                match self.waiting.take() {
-                    Some((start, _)) => TouchGesture::Stroke {
-                        start,
-                        current: location,
-                    },
-                    None => self.drag(location),
+                TouchGesture::Stroke {
+                    start: down.start,
+                    current: location,
                 }
             }
-        }
-    }
-
-    fn drag(&self, location: PhysicalPosition<f64>) -> TouchGesture {
-        match self.waiting {
-            Some(_) => TouchGesture::None,
-            None => TouchGesture::Drag(location),
+            Some(Stroke::Still(_)) | None => {
+                self.stroke = None;
+                TouchGesture::Drag(location)
+            }
         }
     }
 
     fn pinch_points(&self) -> Option<[PhysicalPosition<f64>; 2]> {
         match self.fingers.as_slice() {
-            [(_, a), (_, b), ..] => Some([*a, *b]),
+            [a, b, ..] => Some([a.location, b.location]),
             _ => None,
         }
     }
@@ -402,15 +452,30 @@ mod tests {
     fn one_finger_acts_like_the_left_mouse_button() {
         let mut touches = Touches::default();
         assert_eq!(
-            touches.update(&touch(1, TouchPhase::Started, 10.0, 20.0), NOW, false, 1.0),
+            touches.update(
+                &touch(1, TouchPhase::Started, 10.0, 20.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::Press(at(10.0, 20.0))
         );
         assert_eq!(
-            touches.update(&touch(1, TouchPhase::Moved, 15.0, 25.0), NOW, false, 1.0),
+            touches.update(
+                &touch(1, TouchPhase::Moved, 15.0, 25.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::Drag(at(15.0, 25.0))
         );
         assert_eq!(
-            touches.update(&touch(1, TouchPhase::Ended, 15.0, 25.0), NOW, false, 1.0),
+            touches.update(
+                &touch(1, TouchPhase::Ended, 15.0, 25.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::Release
         );
     }
@@ -418,13 +483,28 @@ mod tests {
     #[test]
     fn second_finger_turns_a_drag_into_a_pinch() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, false, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
         assert_eq!(
-            touches.update(&touch(2, TouchPhase::Started, 30.0, 10.0), NOW, false, 1.0),
+            touches.update(
+                &touch(2, TouchPhase::Started, 30.0, 10.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::Cancel
         );
         assert_eq!(
-            touches.update(&touch(2, TouchPhase::Moved, 50.0, 10.0), NOW, false, 1.0),
+            touches.update(
+                &touch(2, TouchPhase::Moved, 50.0, 10.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::Pinch {
                 previous: [at(10.0, 10.0), at(30.0, 10.0)],
                 current: [at(10.0, 10.0), at(50.0, 10.0)],
@@ -435,18 +515,43 @@ mod tests {
     #[test]
     fn a_pinch_ends_when_a_finger_lifts_and_the_finger_left_does_nothing() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, false, 1.0);
-        touches.update(&touch(2, TouchPhase::Started, 30.0, 10.0), NOW, false, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
+        touches.update(
+            &touch(2, TouchPhase::Started, 30.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
         assert_eq!(
-            touches.update(&touch(1, TouchPhase::Ended, 10.0, 10.0), NOW, false, 1.0),
+            touches.update(
+                &touch(1, TouchPhase::Ended, 10.0, 10.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::PinchEnded
         );
         assert_eq!(
-            touches.update(&touch(2, TouchPhase::Moved, 60.0, 10.0), NOW, false, 1.0),
+            touches.update(
+                &touch(2, TouchPhase::Moved, 60.0, 10.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::None
         );
         assert_eq!(
-            touches.update(&touch(2, TouchPhase::Ended, 60.0, 10.0), NOW, false, 1.0),
+            touches.update(
+                &touch(2, TouchPhase::Ended, 60.0, 10.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::None
         );
     }
@@ -454,12 +559,37 @@ mod tests {
     #[test]
     fn touch_after_a_pinch_presses_again() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, false, 1.0);
-        touches.update(&touch(2, TouchPhase::Started, 30.0, 10.0), NOW, false, 1.0);
-        touches.update(&touch(1, TouchPhase::Ended, 10.0, 10.0), NOW, false, 1.0);
-        touches.update(&touch(2, TouchPhase::Ended, 30.0, 10.0), NOW, false, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
+        touches.update(
+            &touch(2, TouchPhase::Started, 30.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
+        touches.update(
+            &touch(1, TouchPhase::Ended, 10.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
+        touches.update(
+            &touch(2, TouchPhase::Ended, 30.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
         assert_eq!(
-            touches.update(&touch(3, TouchPhase::Started, 5.0, 5.0), NOW, false, 1.0),
+            touches.update(
+                &touch(3, TouchPhase::Started, 5.0, 5.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::Press(at(5.0, 5.0))
         );
     }
@@ -467,14 +597,34 @@ mod tests {
     #[test]
     fn third_finger_is_ignored() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 0.0, 0.0), NOW, false, 1.0);
-        touches.update(&touch(2, TouchPhase::Started, 10.0, 0.0), NOW, false, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 0.0, 0.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
+        touches.update(
+            &touch(2, TouchPhase::Started, 10.0, 0.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
         assert_eq!(
-            touches.update(&touch(3, TouchPhase::Started, 20.0, 0.0), NOW, false, 1.0),
+            touches.update(
+                &touch(3, TouchPhase::Started, 20.0, 0.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::None
         );
         assert_eq!(
-            touches.update(&touch(3, TouchPhase::Moved, 25.0, 0.0), NOW, false, 1.0),
+            touches.update(
+                &touch(3, TouchPhase::Moved, 25.0, 0.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::None
         );
     }
@@ -483,11 +633,21 @@ mod tests {
     fn unknown_fingers_are_ignored() {
         let mut touches = Touches::default();
         assert_eq!(
-            touches.update(&touch(7, TouchPhase::Moved, 1.0, 1.0), NOW, false, 1.0),
+            touches.update(
+                &touch(7, TouchPhase::Moved, 1.0, 1.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::None
         );
         assert_eq!(
-            touches.update(&touch(7, TouchPhase::Ended, 1.0, 1.0), NOW, false, 1.0),
+            touches.update(
+                &touch(7, TouchPhase::Ended, 1.0, 1.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::None
         );
     }
@@ -495,9 +655,19 @@ mod tests {
     #[test]
     fn cancelled_touch_cancels() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 0.0, 0.0), NOW, false, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 0.0, 0.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
         assert_eq!(
-            touches.update(&touch(1, TouchPhase::Cancelled, 0.0, 0.0), NOW, false, 1.0),
+            touches.update(
+                &touch(1, TouchPhase::Cancelled, 0.0, 0.0),
+                NOW,
+                FirstFinger::Press,
+                1.0
+            ),
             TouchGesture::Cancel
         );
     }
@@ -506,14 +676,19 @@ mod tests {
     fn while_editing_a_press_waits_for_a_second_finger() {
         let mut touches = Touches::default();
         assert_eq!(
-            touches.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, true, 1.0),
+            touches.update(
+                &touch(1, TouchPhase::Started, 10.0, 10.0),
+                NOW,
+                FirstFinger::Wait,
+                1.0
+            ),
             TouchGesture::None
         );
         assert_eq!(
             touches.update(
                 &touch(1, TouchPhase::Moved, 12.0, 10.0),
                 Seconds(0.02),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::None
@@ -522,7 +697,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Started, 30.0, 10.0),
                 Seconds(0.05),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::None
@@ -532,7 +707,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 50.0, 10.0),
                 Seconds(1.0),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Pinch { .. }
@@ -542,12 +717,17 @@ mod tests {
     #[test]
     fn a_quick_swipe_while_waiting_is_a_stroke_from_where_it_started() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, true, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Wait,
+            1.0,
+        );
         assert_eq!(
             touches.update(
                 &touch(1, TouchPhase::Moved, 40.0, 10.0),
                 Seconds(0.03),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Stroke {
@@ -559,7 +739,7 @@ mod tests {
             touches.update(
                 &touch(1, TouchPhase::Moved, 60.0, 10.0),
                 Seconds(0.05),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Drag(at(60.0, 10.0))
@@ -568,7 +748,7 @@ mod tests {
             touches.update(
                 &touch(1, TouchPhase::Ended, 60.0, 10.0),
                 Seconds(0.08),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Release
@@ -578,7 +758,12 @@ mod tests {
     #[test]
     fn a_waiting_press_goes_through_after_the_delay() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, true, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Wait,
+            1.0,
+        );
         assert_eq!(touches.poll(Seconds(0.05)), TouchGesture::None);
         assert_eq!(
             touches.poll(Seconds(0.2)),
@@ -589,7 +774,7 @@ mod tests {
             touches.update(
                 &touch(1, TouchPhase::Moved, 20.0, 10.0),
                 Seconds(0.3),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Drag(at(20.0, 10.0))
@@ -598,7 +783,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Started, 40.0, 10.0),
                 Seconds(0.4),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Cancel
@@ -608,12 +793,17 @@ mod tests {
     #[test]
     fn a_quick_touch_while_waiting_is_a_tap() {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, true, 1.0);
+        touches.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Wait,
+            1.0,
+        );
         assert_eq!(
             touches.update(
                 &touch(1, TouchPhase::Ended, 11.0, 10.0),
                 Seconds(0.05),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Tap(at(10.0, 10.0))
@@ -621,21 +811,21 @@ mod tests {
         assert_eq!(touches.poll(Seconds(1.0)), TouchGesture::None);
     }
 
-    fn tapped_at(x: f64, y: f64, wait: bool) -> Touches {
+    fn tapped_at(x: f64, y: f64, first: FirstFinger) -> Touches {
         let mut touches = Touches::default();
-        touches.update(&touch(1, TouchPhase::Started, x, y), NOW, wait, 1.0);
-        touches.update(&touch(1, TouchPhase::Ended, x, y), Seconds(0.1), wait, 1.0);
+        touches.update(&touch(1, TouchPhase::Started, x, y), NOW, first, 1.0);
+        touches.update(&touch(1, TouchPhase::Ended, x, y), Seconds(0.1), first, 1.0);
         touches
     }
 
     #[test]
     fn dragging_the_second_tap_of_a_double_tap_zooms() {
-        let mut touches = tapped_at(10.0, 10.0, false);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Press);
         assert_eq!(
             touches.update(
                 &touch(2, TouchPhase::Started, 12.0, 10.0),
                 Seconds(0.3),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::Press(at(12.0, 10.0))
@@ -644,7 +834,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 12.0, 15.0),
                 Seconds(0.32),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::Drag(at(12.0, 15.0))
@@ -653,7 +843,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 12.0, 30.0),
                 Seconds(0.35),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::Cancel
@@ -662,7 +852,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 12.0, 50.0),
                 Seconds(0.4),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::Zoom {
@@ -675,7 +865,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 12.0, 40.0),
                 Seconds(0.45),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::Zoom {
@@ -688,7 +878,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Ended, 12.0, 40.0),
                 Seconds(0.5),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::None
@@ -697,12 +887,12 @@ mod tests {
 
     #[test]
     fn while_editing_the_second_tap_waits_until_it_zooms() {
-        let mut touches = tapped_at(10.0, 10.0, true);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Wait);
         assert_eq!(
             touches.update(
                 &touch(2, TouchPhase::Started, 10.0, 10.0),
                 Seconds(0.3),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::None
@@ -712,7 +902,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 10.0, 30.0),
                 Seconds(0.5),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Cancel
@@ -721,7 +911,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 10.0, 50.0),
                 Seconds(0.55),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Zoom { .. }
@@ -730,7 +920,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Ended, 10.0, 50.0),
                 Seconds(0.6),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::None
@@ -740,11 +930,11 @@ mod tests {
 
     #[test]
     fn a_double_tap_without_dragging_is_two_taps() {
-        let mut touches = tapped_at(10.0, 10.0, true);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Wait);
         touches.update(
             &touch(2, TouchPhase::Started, 10.0, 10.0),
             Seconds(0.3),
-            true,
+            FirstFinger::Wait,
             1.0,
         );
         assert_eq!(touches.poll(Seconds(0.5)), TouchGesture::None);
@@ -752,7 +942,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Ended, 10.0, 10.0),
                 Seconds(0.5),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Tap(at(10.0, 10.0))
@@ -761,11 +951,11 @@ mod tests {
 
     #[test]
     fn holding_the_second_tap_still_ends_the_double_tap() {
-        let mut touches = tapped_at(10.0, 10.0, true);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Wait);
         touches.update(
             &touch(2, TouchPhase::Started, 10.0, 10.0),
             Seconds(0.3),
-            true,
+            FirstFinger::Wait,
             1.0,
         );
         assert_eq!(
@@ -776,7 +966,7 @@ mod tests {
             touches.update(
                 &touch(2, TouchPhase::Moved, 10.0, 30.0),
                 Seconds(0.75),
-                true,
+                FirstFinger::Wait,
                 1.0
             ),
             TouchGesture::Drag(at(10.0, 30.0))
@@ -786,10 +976,20 @@ mod tests {
     #[test]
     fn a_late_or_distant_second_tap_drags() {
         for (x, now) in [(10.0, Seconds(0.5)), (60.0, Seconds(0.3))] {
-            let mut touches = tapped_at(10.0, 10.0, false);
-            touches.update(&touch(2, TouchPhase::Started, x, 10.0), now, false, 1.0);
+            let mut touches = tapped_at(10.0, 10.0, FirstFinger::Press);
+            touches.update(
+                &touch(2, TouchPhase::Started, x, 10.0),
+                now,
+                FirstFinger::Press,
+                1.0,
+            );
             assert_eq!(
-                touches.update(&touch(2, TouchPhase::Moved, x, 30.0), now, false, 1.0),
+                touches.update(
+                    &touch(2, TouchPhase::Moved, x, 30.0),
+                    now,
+                    FirstFinger::Press,
+                    1.0
+                ),
                 TouchGesture::Drag(at(x, 30.0))
             );
         }
@@ -797,18 +997,18 @@ mod tests {
 
     #[test]
     fn the_double_tap_slop_follows_the_scale_factor() {
-        let mut touches = tapped_at(10.0, 10.0, false);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Press);
         touches.update(
             &touch(2, TouchPhase::Started, 60.0, 10.0),
             Seconds(0.3),
-            false,
+            FirstFinger::Press,
             2.0,
         );
         assert_eq!(
             touches.update(
                 &touch(2, TouchPhase::Moved, 60.0, 50.0),
                 Seconds(0.35),
-                false,
+                FirstFinger::Press,
                 2.0
             ),
             TouchGesture::Cancel
@@ -818,31 +1018,51 @@ mod tests {
     #[test]
     fn a_drag_or_a_hold_is_no_first_tap() {
         let mut dragged = Touches::default();
-        dragged.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, false, 1.0);
+        dragged.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
         dragged.update(
             &touch(1, TouchPhase::Moved, 10.0, 30.0),
             Seconds(0.05),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         dragged.update(
             &touch(1, TouchPhase::Ended, 10.0, 10.0),
             Seconds(0.1),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         let mut held = Touches::default();
-        held.update(&touch(1, TouchPhase::Started, 10.0, 10.0), NOW, false, 1.0);
+        held.update(
+            &touch(1, TouchPhase::Started, 10.0, 10.0),
+            NOW,
+            FirstFinger::Press,
+            1.0,
+        );
         held.update(
             &touch(1, TouchPhase::Ended, 10.0, 10.0),
             Seconds(0.5),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         for (mut touches, now) in [(dragged, Seconds(0.3)), (held, Seconds(0.7))] {
-            touches.update(&touch(2, TouchPhase::Started, 10.0, 10.0), now, false, 1.0);
+            touches.update(
+                &touch(2, TouchPhase::Started, 10.0, 10.0),
+                now,
+                FirstFinger::Press,
+                1.0,
+            );
             assert_eq!(
-                touches.update(&touch(2, TouchPhase::Moved, 10.0, 30.0), now, false, 1.0),
+                touches.update(
+                    &touch(2, TouchPhase::Moved, 10.0, 30.0),
+                    now,
+                    FirstFinger::Press,
+                    1.0
+                ),
                 TouchGesture::Drag(at(10.0, 30.0))
             );
         }
@@ -850,13 +1070,13 @@ mod tests {
 
     #[test]
     fn a_double_tap_stays_possible_until_the_second_touch_settles() {
-        let mut touches = tapped_at(10.0, 10.0, false);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Press);
         assert!(touches.may_double_tap(Seconds(0.3)));
         assert!(!touches.may_double_tap(Seconds(0.5)));
         touches.update(
             &touch(2, TouchPhase::Started, 10.0, 10.0),
             Seconds(0.3),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         assert!(touches.may_double_tap(Seconds(0.5)));
@@ -864,14 +1084,14 @@ mod tests {
         touches.update(
             &touch(2, TouchPhase::Moved, 10.0, 30.0),
             Seconds(0.4),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         assert!(touches.may_double_tap(Seconds(1.0)));
         touches.update(
             &touch(2, TouchPhase::Ended, 10.0, 30.0),
             Seconds(1.0),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         assert!(!touches.may_double_tap(Seconds(1.0)));
@@ -879,19 +1099,19 @@ mod tests {
 
     #[test]
     fn a_forgotten_tap_starts_no_double_tap() {
-        let mut touches = tapped_at(10.0, 10.0, false);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Press);
         touches.forget_tap();
         touches.update(
             &touch(2, TouchPhase::Started, 10.0, 10.0),
             Seconds(0.3),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         assert_eq!(
             touches.update(
                 &touch(2, TouchPhase::Moved, 10.0, 30.0),
                 Seconds(0.35),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::Drag(at(10.0, 30.0))
@@ -900,19 +1120,19 @@ mod tests {
 
     #[test]
     fn forgetting_the_fingers_keeps_the_last_tap() {
-        let mut touches = tapped_at(10.0, 10.0, false);
+        let mut touches = tapped_at(10.0, 10.0, FirstFinger::Press);
         touches.forget_fingers();
         touches.update(
             &touch(2, TouchPhase::Started, 10.0, 10.0),
             Seconds(0.3),
-            false,
+            FirstFinger::Press,
             1.0,
         );
         assert_eq!(
             touches.update(
                 &touch(2, TouchPhase::Moved, 10.0, 30.0),
                 Seconds(0.35),
-                false,
+                FirstFinger::Press,
                 1.0
             ),
             TouchGesture::Cancel

@@ -24,7 +24,7 @@ use visula::winit::dpi::PhysicalPosition;
 use visula::winit::event::{ElementState, Event, MouseButton, TouchPhase, WindowEvent};
 use visula::{CustomEvent, RenderData, ShadowRenderData};
 
-use crate::input::{self, Mouse, TouchGesture, Touches};
+use crate::input::{self, FirstFinger, Mouse, TouchGesture, Touches};
 use crate::simulation;
 use crate::tools::{ConnectionHint, Tool};
 use hecs::Entity;
@@ -1037,10 +1037,16 @@ impl visula::Simulation for Neuronify {
                     }
                     self.catch_glide(application);
                 }
-                let wait = !self.caught
-                    && !matches!(self.editor.tool, Tool::View | Tool::Edit | Tool::Stimulate);
+                let first = match self.caught
+                    || matches!(self.editor.tool, Tool::View | Tool::Edit | Tool::Stimulate)
+                {
+                    true => FirstFinger::Press,
+                    false => FirstFinger::Wait,
+                };
                 let scale_factor = application.window.scale_factor();
-                let gesture = self.touches.update(touch, input::now(), wait, scale_factor);
+                let gesture = self
+                    .touches
+                    .update(touch, input::now(), first, scale_factor);
                 if self.caught {
                     self.touches.forget_tap();
                 }
