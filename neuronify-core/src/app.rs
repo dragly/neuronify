@@ -795,8 +795,8 @@ impl visula::Simulation for Neuronify {
         if !shown {
             self.inertia.stop();
         }
-        if let Some((from, to)) = self.inertia.step(input::now()) {
-            camera::slide(application, from, to);
+        if let Some(slide) = self.inertia.step(input::now()) {
+            camera::slide(application, slide.from, slide.to);
         }
         if self.frame_scene_requested {
             self.frame_scene_requested = false;
