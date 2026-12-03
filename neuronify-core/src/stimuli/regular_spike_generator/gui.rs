@@ -7,10 +7,10 @@ use crate::gui::icons::Glyph;
 use crate::gui::inspector::{hertz, logarithmic_parameter, type_switch};
 use crate::gui::style::Chrome;
 use crate::gui::widgets::heading;
-use crate::stimuli::gui::{generator_icon, SPIKE_RATES};
+use crate::stimuli::gui::{generator_icon, Ring, SPIKE_RATES};
 
 pub fn icon(glyph: &Glyph) {
-    generator_icon(glyph, false);
+    generator_icon(glyph, Ring::Solid);
 }
 
 pub fn parameters(ui: &mut Ui, chrome: &Chrome, world: &World, entity: Entity) -> bool {
