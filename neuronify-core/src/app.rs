@@ -129,6 +129,13 @@ fn details(bytes: &[u8], file_name: &str) -> Details {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Opening {
+    Import,
+    #[cfg(target_arch = "wasm32")]
+    Copy,
+}
+
 struct ReadFile {
     details: Details,
     saved: SavedWorld,
@@ -613,7 +620,7 @@ impl Neuronify {
         };
         let opened = std::fs::read(&path)
             .map_err(|error| format!("Could not read {}: {error}", path.display()))
-            .and_then(|bytes| self.open_file(&file_stem(&path), &bytes, true));
+            .and_then(|bytes| self.open_file(&file_stem(&path), &bytes, Opening::Import));
         match opened {
             Ok(()) => self.origin = Some(path),
             Err(error) => {
@@ -664,16 +671,19 @@ impl Neuronify {
         }
     }
 
-    fn open_file(&mut self, file_name: &str, bytes: &[u8], import: bool) -> Result<(), String> {
+    fn open_file(&mut self, file_name: &str, bytes: &[u8], opening: Opening) -> Result<(), String> {
         let saved = crate::serialization::load_from_bytes(bytes)?;
         let details = details(bytes, file_name);
-        let autosave = if import {
-            let meta = Meta::of(&details, self.version);
-            let bytes = crate::serialization::save(&saved.world, saved.time, saved.speed, &meta)?;
-            let id = self.library.create(details, bytes);
-            Autosave::saved(&self.library, id)
-        } else {
-            Autosave::copy_of(details)
+        let autosave = match opening {
+            Opening::Import => {
+                let meta = Meta::of(&details, self.version);
+                let bytes =
+                    crate::serialization::save(&saved.world, saved.time, saved.speed, &meta)?;
+                let id = self.library.create(details, bytes);
+                Autosave::saved(&self.library, id)
+            }
+            #[cfg(target_arch = "wasm32")]
+            Opening::Copy => Autosave::copy_of(details),
         };
         self.open_world(saved.world, saved.time, saved.speed, autosave);
         Ok(())
@@ -699,8 +709,12 @@ impl visula::Simulation for Neuronify {
         #[cfg(target_arch = "wasm32")]
         if let Some(loaded) = crate::web::take_loaded_file() {
             let opened = loaded.and_then(|file| {
-                self.open_file(&file.name, &file.bytes, file.picked)?;
-                self.origin = file.url;
+                let (opening, origin) = match file.source {
+                    crate::web::Source::Picked => (Opening::Import, None),
+                    crate::web::Source::Fetched { url } => (Opening::Copy, url),
+                };
+                self.open_file(&file.name, &file.bytes, opening)?;
+                self.origin = origin;
                 Ok(())
             });
             if let Err(error) = opened {
