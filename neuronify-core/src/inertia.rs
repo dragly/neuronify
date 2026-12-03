@@ -18,9 +18,21 @@ struct Glide {
     since: Seconds,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    time: Seconds,
+    at: DVec2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slide {
+    pub from: PhysicalPosition<f64>,
+    pub to: PhysicalPosition<f64>,
+}
+
 #[derive(Debug, Default)]
 pub struct Inertia {
-    samples: Vec<(Seconds, DVec2)>,
+    samples: Vec<Sample>,
     glide: Option<Glide>,
 }
 
@@ -49,7 +61,7 @@ impl Inertia {
     }
 
     pub fn release(&mut self, now: Seconds, scale_factor: f64) {
-        let Some(&(_, last)) = self.samples.last() else {
+        let Some(&Sample { at: last, .. }) = self.samples.last() else {
             return;
         };
         self.add(now, last);
@@ -71,7 +83,7 @@ impl Inertia {
         self.glide = None;
     }
 
-    pub fn step(&mut self, now: Seconds) -> Option<(PhysicalPosition<f64>, PhysicalPosition<f64>)> {
+    pub fn step(&mut self, now: Seconds) -> Option<Slide> {
         let glide = self.glide.as_mut()?;
         let elapsed = (now - glide.since).max(Seconds::ZERO);
         glide.since = now;
@@ -83,28 +95,35 @@ impl Inertia {
         if glide.velocity.length() / decay < REST_PIXELS {
             self.glide = None;
         }
-        Some((position(from), position(from + travel)))
+        Some(Slide {
+            from: position(from),
+            to: position(from + travel),
+        })
     }
 
     fn add(&mut self, now: Seconds, at: DVec2) {
+        let sample = Sample { time: now, at };
         match self.samples.last_mut() {
-            Some(last) if now - last.0 < SAME_MOMENT => *last = (now, at),
-            _ => self.samples.push((now, at)),
+            Some(last) if now - last.time < SAME_MOMENT => *last = sample,
+            _ => self.samples.push(sample),
         }
-        self.samples.retain(|&(time, _)| now - time <= LONGEST_GAP);
+        self.samples
+            .retain(|sample| now - sample.time <= LONGEST_GAP);
     }
 
     fn velocity(&self) -> DVec2 {
-        let [.., previous, (latest, last)] = self.samples[..] else {
+        let [.., previous, latest] = self.samples[..] else {
             return DVec2::ZERO;
         };
-        let (start, first) = self
+        let first = self
             .samples
             .iter()
             .copied()
-            .find(|&(time, _)| time < latest && latest - time <= VELOCITY_WINDOW)
+            .find(|sample| {
+                sample.time < latest.time && latest.time - sample.time <= VELOCITY_WINDOW
+            })
             .unwrap_or(previous);
-        (last - first) / (latest - start).0
+        (latest.at - first.at) / (latest.time - first.time).0
     }
 }
 
@@ -130,7 +149,7 @@ mod tests {
 
     fn glide_to_rest(inertia: &mut Inertia, mut now: Seconds) -> f64 {
         let mut travel = 0.0;
-        while let Some((from, to)) = inertia.step(now) {
+        while let Some(Slide { from, to }) = inertia.step(now) {
             travel += to.x - from.x;
             now += FRAME;
         }
@@ -153,7 +172,7 @@ mod tests {
         inertia.release(now, 1.0);
         let elapsed = GLIDE_TIME_CONSTANT * 10f64.ln();
         inertia.step(now + elapsed);
-        let (from, to) = inertia.step(now + elapsed + Seconds(0.001)).unwrap();
+        let Slide { from, to } = inertia.step(now + elapsed + Seconds(0.001)).unwrap();
         let speed = (to.x - from.x) / 0.001;
         assert!((speed - 100.0).abs() < 1.0, "{speed}");
     }
