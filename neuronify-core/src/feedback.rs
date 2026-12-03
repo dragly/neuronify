@@ -53,7 +53,7 @@ pub struct Pointer<'a> {
 
 impl Pointer<'_> {
     fn hover_anchor(&self, application: &visula::Application) -> Option<(Element, Vec3)> {
-        if self.touch_input || self.mouse.left_down {
+        if self.touch_input || self.mouse.left_down() {
             return None;
         }
         let Tool::Place(element) = self.editor.tool else {
@@ -122,10 +122,10 @@ impl Feedback {
             tick();
         }
         let pending = pointer.mouse.pending_hold(now).filter(|_| holds);
-        let pending = pending.and_then(|(start, held_for)| {
-            let position = camera::ground_position(application, start);
+        let pending = pending.and_then(|pending| {
+            let position = camera::ground_position(application, pending.start);
             let (target, _) = pointer.editor.hold_candidate(pointer.world, position)?;
-            Some((target, held_for))
+            Some((target, pending.held_for))
         });
         self.hold_ring = HoldRing::next(self.hold_ring, pending, grabbed, now);
     }
@@ -148,7 +148,7 @@ impl Feedback {
         let ending = pointer.editor.ending();
         let shown = self.attach_ring.and_then(AttachRing::shown);
         let entered = ending.is_some() && shown.is_none();
-        let left = ending.is_none() && shown.is_some() && pointer.mouse.left_down;
+        let left = ending.is_none() && shown.is_some() && pointer.mouse.left_down();
         let now = input::now();
         if entered {
             tick();
@@ -221,8 +221,8 @@ impl Feedback {
     }
 
     pub fn candidate(&self, pointer: &Pointer) -> Option<Entity> {
-        let (_, held_for) = pointer.mouse.pending_hold(input::now())?;
-        if !pointer.touch_input || held_for < LOUPE_DELAY {
+        let pending = pointer.mouse.pending_hold(input::now())?;
+        if !pointer.touch_input || pending.held_for < LOUPE_DELAY {
             return None;
         }
         match self.hold_ring {

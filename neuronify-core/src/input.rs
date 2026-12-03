@@ -41,62 +41,86 @@ pub fn midpoint([a, b]: [PhysicalPosition<f64>; 2]) -> PhysicalPosition<f64> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mouse {
-    pub left_down: bool,
     pub position: Option<PhysicalPosition<f64>>,
-    tap_start: Option<(PhysicalPosition<f64>, Seconds)>,
-    held: bool,
+    press: Option<Press>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Press {
+    Still {
+        start: PhysicalPosition<f64>,
+        since: Seconds,
+    },
+    Held {
+        start: PhysicalPosition<f64>,
+    },
+    Moved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingHold {
+    pub start: PhysicalPosition<f64>,
+    pub held_for: Seconds,
 }
 
 impl Mouse {
-    pub fn press(&mut self, pressed: bool, now: Seconds) -> bool {
-        let tapped = !pressed && self.tap_start.take().is_some() && !self.held;
-        self.held = false;
-        self.left_down = pressed;
-        if pressed {
-            self.tap_start = self.position.map(|position| (position, now));
+    pub fn press(&mut self, now: Seconds) {
+        self.press = Some(match self.position {
+            Some(start) => Press::Still { start, since: now },
+            None => Press::Moved,
+        });
+    }
+
+    pub fn release(&mut self) -> bool {
+        match self.press.take() {
+            Some(Press::Still { .. }) => true,
+            Some(Press::Held { .. } | Press::Moved) | None => false,
         }
-        tapped
+    }
+
+    pub fn left_down(&self) -> bool {
+        self.press.is_some()
     }
 
     pub fn take_hold(&mut self, now: Seconds) -> Option<PhysicalPosition<f64>> {
-        match self.tap_start {
-            Some((_, since)) if self.left_down && !self.held && now - since >= HOLD => {
-                self.held = true;
+        match self.press {
+            Some(Press::Still { start, since }) if now - since >= HOLD => {
+                self.press = Some(Press::Held { start });
                 self.position
             }
-            _ => None,
+            Some(Press::Still { .. } | Press::Held { .. } | Press::Moved) | None => None,
         }
     }
 
-    pub fn pending_hold(&self, now: Seconds) -> Option<(PhysicalPosition<f64>, Seconds)> {
-        match self.tap_start {
-            Some((start, since)) if self.left_down && !self.held => Some((start, now - since)),
-            _ => None,
+    pub fn pending_hold(&self, now: Seconds) -> Option<PendingHold> {
+        match self.press {
+            Some(Press::Still { start, since }) => Some(PendingHold {
+                start,
+                held_for: now - since,
+            }),
+            Some(Press::Held { .. } | Press::Moved) | None => None,
         }
     }
 
     pub fn move_to(&mut self, position: PhysicalPosition<f64>, scale_factor: f64) {
         self.position = Some(position);
-        let moved_away = self
-            .tap_start
-            .is_some_and(|(start, _)| distance(start, position) > TAP_SLOP * scale_factor);
-        if moved_away {
-            self.tap_start = None;
+        if let Some(Press::Still { start, .. } | Press::Held { start }) = self.press {
+            if distance(start, position) > TAP_SLOP * scale_factor {
+                self.press = Some(Press::Moved);
+            }
         }
     }
 
     pub fn cancel(&mut self) {
-        self.left_down = false;
-        self.tap_start = None;
-        self.held = false;
+        self.press = None;
     }
 
     pub fn has_held(&self) -> bool {
-        self.left_down && self.held
+        matches!(self.press, Some(Press::Held { .. }))
     }
 
     pub fn moved_while_pressed(&self) -> bool {
-        self.left_down && self.tap_start.is_none()
+        matches!(self.press, Some(Press::Moved))
     }
 }
 
@@ -363,14 +387,14 @@ mod tests {
     fn a_press_counts_as_moved_once_it_leaves_the_tap_slop() {
         let mut mouse = Mouse::default();
         mouse.move_to(at(10.0, 10.0), 2.0);
-        mouse.press(true, NOW);
+        mouse.press(NOW);
         mouse.move_to(at(10.0 + TAP_SLOP, 10.0), 2.0);
         assert!(!mouse.moved_while_pressed());
         mouse.move_to(at(10.0 + 3.0 * TAP_SLOP, 10.0), 2.0);
         assert!(mouse.moved_while_pressed());
         mouse.move_to(at(10.0, 10.0), 2.0);
         assert!(mouse.moved_while_pressed());
-        mouse.press(false, Seconds(1.0));
+        mouse.release();
         assert!(!mouse.moved_while_pressed());
     }
 
@@ -898,7 +922,7 @@ mod tests {
     fn pressed_at(x: f64, y: f64) -> Mouse {
         let mut mouse = Mouse::default();
         mouse.move_to(at(x, y), 1.0);
-        mouse.press(true, NOW);
+        mouse.press(NOW);
         mouse
     }
 
@@ -906,8 +930,8 @@ mod tests {
     fn a_press_released_where_it_started_is_a_tap() {
         let mut mouse = pressed_at(10.0, 10.0);
         mouse.move_to(at(14.0, 15.0), 1.0);
-        assert!(mouse.press(false, NOW));
-        assert!(!mouse.press(false, NOW));
+        assert!(mouse.release());
+        assert!(!mouse.release());
     }
 
     #[test]
@@ -915,14 +939,14 @@ mod tests {
         let mut mouse = pressed_at(10.0, 10.0);
         mouse.move_to(at(30.0, 10.0), 1.0);
         mouse.move_to(at(10.0, 10.0), 1.0);
-        assert!(!mouse.press(false, NOW));
+        assert!(!mouse.release());
     }
 
     #[test]
     fn the_tap_slop_follows_the_scale_factor() {
         let mut mouse = pressed_at(10.0, 10.0);
         mouse.move_to(at(22.0, 10.0), 2.0);
-        assert!(mouse.press(false, NOW));
+        assert!(mouse.release());
     }
 
     #[test]
@@ -932,7 +956,7 @@ mod tests {
         mouse.move_to(at(12.0, 10.0), 1.0);
         assert_eq!(mouse.take_hold(Seconds(0.4)), Some(at(12.0, 10.0)));
         assert_eq!(mouse.take_hold(Seconds(0.5)), None);
-        assert!(!mouse.press(false, Seconds(0.6)));
+        assert!(!mouse.release());
     }
 
     #[test]
@@ -943,7 +967,7 @@ mod tests {
         assert!(!mouse.moved_while_pressed());
         mouse.move_to(at(30.0, 10.0), 1.0);
         assert!(mouse.moved_while_pressed());
-        assert!(!mouse.press(false, Seconds(1.0)));
+        assert!(!mouse.release());
     }
 
     #[test]
@@ -952,7 +976,10 @@ mod tests {
         mouse.move_to(at(12.0, 10.0), 1.0);
         assert_eq!(
             mouse.pending_hold(Seconds(0.2)),
-            Some((at(10.0, 10.0), Seconds(0.2)))
+            Some(PendingHold {
+                start: at(10.0, 10.0),
+                held_for: Seconds(0.2)
+            })
         );
         assert!(mouse.take_hold(Seconds(0.4)).is_some());
         assert_eq!(mouse.pending_hold(Seconds(0.5)), None);
@@ -964,7 +991,7 @@ mod tests {
         mouse.move_to(at(30.0, 10.0), 1.0);
         assert_eq!(mouse.pending_hold(Seconds(0.2)), None);
         let mut mouse = pressed_at(10.0, 10.0);
-        mouse.press(false, Seconds(0.1));
+        mouse.release();
         assert_eq!(mouse.pending_hold(Seconds(0.2)), None);
     }
 
@@ -979,7 +1006,7 @@ mod tests {
     fn a_cancelled_press_is_no_tap() {
         let mut mouse = pressed_at(10.0, 10.0);
         mouse.cancel();
-        assert!(!mouse.left_down);
-        assert!(!mouse.press(false, NOW));
+        assert!(!mouse.left_down());
+        assert!(!mouse.release());
     }
 }
