@@ -6,6 +6,7 @@ use hecs::Entity;
 use crate::components::{NeuronType, Seconds};
 use crate::constants::NODE_RADIUS;
 use crate::elements::Element;
+use crate::input::Pointing;
 use crate::rendering::colors::Palette;
 use crate::rendering::gpu_types::Sphere;
 
@@ -31,11 +32,10 @@ const MIST: f32 = 0.5;
 const APPEAR_SECONDS: f32 = 0.15;
 pub const LANDING: Seconds = Seconds(0.22);
 
-pub fn offset_points(touch: bool) -> f64 {
-    if touch {
-        TOUCH_OFFSET_POINTS
-    } else {
-        MOUSE_OFFSET_POINTS
+pub fn offset_points(pointing: Pointing) -> f64 {
+    match pointing {
+        Pointing::Touch => TOUCH_OFFSET_POINTS,
+        Pointing::Mouse => MOUSE_OFFSET_POINTS,
     }
 }
 
@@ -72,10 +72,20 @@ impl Ghost {
         }
     }
 
-    pub fn follow(&mut self, element: Element, anchor: Vec3, way: f32, touch: bool, seconds: f32) {
+    pub fn follow(
+        &mut self,
+        element: Element,
+        anchor: Vec3,
+        way: f32,
+        pointing: Pointing,
+        seconds: f32,
+    ) {
         self.element = element;
         self.way = way;
-        self.feel = if touch { TOUCH } else { MOUSE };
+        self.feel = match pointing {
+            Pointing::Touch => TOUCH,
+            Pointing::Mouse => MOUSE,
+        };
         self.age += seconds;
         let mut remaining = seconds.min(MAX_FRAME_SECONDS);
         while remaining > 0.0 {
@@ -153,7 +163,7 @@ mod tests {
                 ghost.element,
                 anchor(frame as f32 * FRAME_SECONDS),
                 1.0,
-                false,
+                Pointing::Mouse,
                 FRAME_SECONDS,
             );
         }
@@ -177,7 +187,13 @@ mod tests {
         let mut ghost = Ghost::new(Element::ExcitatoryNeuron, Vec3::ZERO);
         follow_for(&mut ghost, 0.5, |_| Vec3::ZERO);
         let mut radius_at = |way| {
-            ghost.follow(ghost.element, Vec3::ZERO, way, true, FRAME_SECONDS);
+            ghost.follow(
+                ghost.element,
+                Vec3::ZERO,
+                way,
+                Pointing::Touch,
+                FRAME_SECONDS,
+            );
             ghost.sphere(&palette).map(|sphere| sphere.radius)
         };
         assert_eq!(radius_at(0.0), None);
