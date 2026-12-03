@@ -94,7 +94,7 @@ pub enum Speakers {
 }
 
 impl Speakers {
-    fn open(&mut self) {
+    pub fn open(&mut self) {
         if let Speakers::Unopened = self {
             *self = match Output::open() {
                 Some(output) => Speakers::Playing(output),
@@ -103,8 +103,8 @@ impl Speakers {
         }
     }
 
-    pub fn unlock(&mut self, needed: bool) {
-        if needed || cfg!(target_arch = "wasm32") {
+    pub fn unlock(&mut self) {
+        if cfg!(target_arch = "wasm32") {
             self.open();
         }
         if let Speakers::Playing(output) = self {
