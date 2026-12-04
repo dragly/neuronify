@@ -22,11 +22,14 @@ const LICENSE_TEXT_PADDING: i8 = 12;
 const LICENSE_TEXT_RADIUS: u8 = 8;
 const SECTION_GAP: f32 = 32.0;
 const PARAGRAPH_GAP: f32 = 10.0;
+const SHORT_COMMIT: usize = 8;
 
 pub const SOURCE_CODE: &str = "https://github.com/dragly/neuronify";
 pub const PAPER: &str = "https://doi.org/10.1523/ENEURO.0022-17.2017";
 const GPL: &str = include_str!("../../../LICENSE");
 
+const DEVELOPMENT_BUILD: &str = "development build";
+const COMMIT: &str = "Commit";
 const INTRO: &str = "Neuronify is an educational tool meant to give intuition for how neurons \
     and neural networks behave.";
 const SUPPORT: &str = "Support Neuronify";
@@ -53,6 +56,12 @@ pub enum AboutChoice {
     Back,
 }
 
+#[derive(Clone, Copy)]
+pub enum Build {
+    Release,
+    Development { commit: &'static str },
+}
+
 struct Icon {
     pixels: usize,
     texture: TextureHandle,
@@ -60,6 +69,7 @@ struct Icon {
 
 pub struct AboutScreen {
     version: &'static str,
+    build: Build,
     license_shown: bool,
     third_party: ThirdPartyLicenses,
     icon: Option<Icon>,
@@ -75,9 +85,10 @@ enum ThirdPartyLicenses {
 }
 
 impl AboutScreen {
-    pub fn new(version: &'static str) -> AboutScreen {
+    pub fn new(version: &'static str, build: Build) -> AboutScreen {
         AboutScreen {
             version,
+            build,
             license_shown: false,
             third_party: ThirdPartyLicenses::Hidden,
             icon: None,
@@ -124,11 +135,19 @@ impl AboutScreen {
                 .size(TITLE_SIZE)
                 .color(colors.text),
         );
-        ui.label(
-            RichText::new(format!("Version {}", self.version))
-                .size(BODY_SIZE)
-                .color(colors.subtext),
-        );
+        let version = match self.build {
+            Build::Release => format!("Version {}", self.version),
+            Build::Development { .. } => format!("Version {}, {DEVELOPMENT_BUILD}", self.version),
+        };
+        ui.label(RichText::new(version).size(BODY_SIZE).color(colors.subtext));
+        match self.build {
+            Build::Release => {}
+            Build::Development { commit } => {
+                let short = commit.get(..SHORT_COMMIT).unwrap_or(commit);
+                let url = format!("{SOURCE_CODE}/commit/{commit}");
+                link(ui, colors, &format!("{COMMIT} {short}"), &url);
+            }
+        }
         ui.add_space(PARAGRAPH_GAP);
         paragraph(ui, colors, INTRO);
 
@@ -302,9 +321,13 @@ mod tests {
 
     impl Page {
         fn open() -> Page {
+            Page::open_build(Build::Release)
+        }
+
+        fn open_build(build: Build) -> Page {
             let mut page = Page {
                 context: egui::Context::default(),
-                about: AboutScreen::new("2.0.0"),
+                about: AboutScreen::new("2.0.0", build),
                 choice: None,
                 output: FullOutput::default(),
             };
@@ -396,6 +419,24 @@ mod tests {
     #[test]
     fn shows_the_version_it_was_given() {
         assert!(Page::open().shows("Version 2.0.0"));
+    }
+
+    #[test]
+    fn a_development_build_links_to_its_commit() {
+        let commit = "4195578e1f0d2a3b4c5d6e7f8091a2b3c4d5e6f7";
+        let mut page = Page::open_build(Build::Development { commit });
+        assert!(page.shows("Version 2.0.0, development build"));
+        page.click_text("Commit 4195578e");
+        assert_eq!(
+            page.opened_url(),
+            Some("https://github.com/dragly/neuronify/commit/4195578e1f0d2a3b4c5d6e7f8091a2b3c4d5e6f7")
+        );
+    }
+
+    #[test]
+    fn a_release_shows_no_commit() {
+        let page = Page::open();
+        assert!(!page.texts().any(|(shown, _)| shown.starts_with(COMMIT)));
     }
 
     #[test]

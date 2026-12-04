@@ -11,7 +11,7 @@ use crate::fire_hint::FireHint;
 use crate::frame_clock::{FrameClock, StepClock};
 use crate::gui::{self, FileError, Gui, MenuChoice, Saving};
 use crate::inertia::Inertia;
-use crate::landing::about::{AboutChoice, AboutScreen};
+use crate::landing::about::{AboutChoice, AboutScreen, Build};
 use crate::landing::{LandingChoice, LandingScreen};
 use crate::library::{Autosave, Library, UNTITLED};
 use crate::measurement::loudspeaker::{take_heard, Loudspeaker};
@@ -38,6 +38,7 @@ pub struct Neuronify {
     pub landing: Option<LandingScreen>,
     about: Option<AboutScreen>,
     version: &'static str,
+    build: Build,
     editor: Editor,
     gui: Gui,
     theme: Theme,
@@ -211,7 +212,11 @@ fn is_press(event: &Event<CustomEvent>) -> bool {
 }
 
 impl Neuronify {
-    pub fn new(application: &mut visula::Application, version: &'static str) -> Neuronify {
+    pub fn new(
+        application: &mut visula::Application,
+        version: &'static str,
+        build: Build,
+    ) -> Neuronify {
         #[cfg(not(target_arch = "wasm32"))]
         crate::window::name(&application.window);
         camera::set_up(application);
@@ -229,6 +234,7 @@ impl Neuronify {
             landing: (!matches!(opened, Some(Ok(_)))).then(|| LandingScreen::new(false)),
             about: None,
             version,
+            build,
             editor: Editor::default(),
             gui: Gui::default(),
             theme,
@@ -925,7 +931,9 @@ impl visula::Simulation for Neuronify {
                     )
                 }
                 Some(LandingChoice::BackToSimulation) => self.landing = None,
-                Some(LandingChoice::About) => self.about = Some(AboutScreen::new(self.version)),
+                Some(LandingChoice::About) => {
+                    self.about = Some(AboutScreen::new(self.version, self.build))
+                }
                 None => {}
             }
             return;
@@ -954,7 +962,9 @@ impl visula::Simulation for Neuronify {
         }
         match chosen {
             Some(MenuChoice::Examples) => self.show_landing(),
-            Some(MenuChoice::About) => self.about = Some(AboutScreen::new(self.version)),
+            Some(MenuChoice::About) => {
+                self.about = Some(AboutScreen::new(self.version, self.build))
+            }
             Some(MenuChoice::Save) => self.save(),
             Some(MenuChoice::Share) => self.share(),
             Some(MenuChoice::Open) => self.open(),
