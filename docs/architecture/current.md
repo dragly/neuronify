@@ -517,9 +517,9 @@ A new component may have to go in several places:
 
 - `elements`, `Stimulus::builder`, `Meter::builder` or `note::builder`, and `legacy::convert`,
   which spawn what the editor places and what `.nfy` files contain.
-- `copy_edited` in `editor/history.rs`, if an edit can change it,
-  or undo misses the change,
-  and `keep_simulated` too if the simulation also changes it.
+- An arm in `copy_edited` in `editor/history.rs`, which matches every saved component:
+  copied if an edit can change it, so undo brings it back,
+  and in `keep_simulated` too if the simulation also changes it.
 - `Fingerprint::of`, if the engine builds from it, or the network won't rebuild.
 - A new save version and its arm in `serialization/current.rs`, if files should keep it.
 

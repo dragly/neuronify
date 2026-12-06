@@ -9,6 +9,7 @@ use crate::measurement::loudspeaker::Loudspeaker;
 use crate::measurement::spike_detector::SpikeDetector;
 use crate::measurement::voltmeter::VoltmeterRange;
 use crate::note::{Annotation, NoteSize};
+use crate::serialization::ComponentId;
 use crate::stimuli::alternating_current::AlternatingCurrent;
 use crate::stimuli::poisson_generator::PoissonGenerator;
 use crate::stimuli::receptive_field::ReceptiveFieldCell;
@@ -26,34 +27,66 @@ type Change = Vec<(Entity, State)>;
 
 fn copy_edited(entity: EntityRef) -> EntityBuilder {
     let mut edited = EntityBuilder::new();
-    copy::<Position>(entity, &mut edited);
-    copy::<MeterSize>(entity, &mut edited);
-    copy::<NoteSize>(entity, &mut edited);
-    copy::<Connection>(entity, &mut edited);
-    copy::<LeakyNeuron>(entity, &mut edited);
-    copy::<CompartmentSoma>(entity, &mut edited);
-    copy::<CurrentClamp>(entity, &mut edited);
-    copy::<RegularSpikeGenerator>(entity, &mut edited);
-    copy::<PoissonGenerator>(entity, &mut edited);
-    copy::<Annotation>(entity, &mut edited);
-    copy::<NeuronType>(entity, &mut edited);
-    copy::<LeakCurrent>(entity, &mut edited);
-    copy::<AdaptationCurrent>(entity, &mut edited);
-    copy::<CurrentSynapse>(entity, &mut edited);
-    copy::<Label>(entity, &mut edited);
-    copy::<AlternatingCurrent>(entity, &mut edited);
-    copy::<VisualInput>(entity, &mut edited);
-    copy::<Cable>(entity, &mut edited);
-    copy::<ConductanceSynapse>(entity, &mut edited);
-    copy::<Membrane>(entity, &mut edited);
-    copy::<Preparation>(entity, &mut edited);
-    copy::<Temperature>(entity, &mut edited);
-    copy::<ReceptiveFieldCell>(entity, &mut edited);
-    copy::<VoltmeterRange>(entity, &mut edited);
-    copy::<SpikeDetector>(entity, &mut edited);
-    copy::<RowOrder>(entity, &mut edited);
-    copy::<RatePlot>(entity, &mut edited);
-    copy::<Loudspeaker>(entity, &mut edited);
+    for id in ComponentId::ALL {
+        let copy: fn(EntityRef, &mut EntityBuilder) = match id {
+            ComponentId::Position => copy::<Position>,
+            ComponentId::LeakyNeuron => copy::<LeakyNeuron>,
+            ComponentId::LeakCurrent => copy::<LeakCurrent>,
+            ComponentId::AdaptationCurrent => copy::<AdaptationCurrent>,
+            ComponentId::CurrentClamp => copy::<CurrentClamp>,
+            ComponentId::CurrentSynapse => copy::<CurrentSynapse>,
+            ComponentId::RegularSpikeGenerator => copy::<RegularSpikeGenerator>,
+            ComponentId::PoissonGenerator => copy::<PoissonGenerator>,
+            ComponentId::MeterSize => copy::<MeterSize>,
+            ComponentId::Annotation => copy::<Annotation>,
+            ComponentId::NoteSize => copy::<NoteSize>,
+            ComponentId::Connection => copy::<Connection>,
+            ComponentId::NeuronType => copy::<NeuronType>,
+            ComponentId::VoltmeterRange => copy::<VoltmeterRange>,
+            ComponentId::Label => copy::<Label>,
+            ComponentId::AlternatingCurrent => copy::<AlternatingCurrent>,
+            ComponentId::SpikeDetector => copy::<SpikeDetector>,
+            ComponentId::RatePlot => copy::<RatePlot>,
+            ComponentId::Loudspeaker => copy::<Loudspeaker>,
+            ComponentId::VisualInput => copy::<VisualInput>,
+            ComponentId::Cable => copy::<Cable>,
+            ComponentId::Membrane => copy::<Membrane>,
+            ComponentId::ConductanceSynapse => copy::<ConductanceSynapse>,
+            ComponentId::Temperature => copy::<Temperature>,
+            ComponentId::Preparation => copy::<Preparation>,
+            ComponentId::RowOrder => copy::<RowOrder>,
+            ComponentId::CompartmentSoma => copy::<CompartmentSoma>,
+            ComponentId::ReceptiveFieldCell => copy::<ReceptiveFieldCell>,
+            ComponentId::NodeState
+            | ComponentId::ImmediateFireSynapse
+            | ComponentId::TouchSensor
+            | ComponentId::GeneratorDynamics
+            | ComponentId::StaticConnectionSource
+            | ComponentId::Deletable
+            | ComponentId::Selectable
+            | ComponentId::Voltmeter
+            | ComponentId::VoltageSeries
+            | ComponentId::Compartment
+            | ComponentId::SpatialDynamics
+            | ComponentId::Dendrite
+            | ComponentId::BurstCurrent
+            | ComponentId::Link
+            | ComponentId::NeuronDisplay
+            | ComponentId::SpikeTrain
+            | ComponentId::RateSeries
+            | ComponentId::Myelin
+            | ComponentId::CableState
+            | ComponentId::SynapseState
+            | ComponentId::Randomness
+            | ComponentId::ConnectionView
+            | ComponentId::Selected
+            | ComponentId::PendingEvents
+            | ComponentId::ConnectionMode
+            | ComponentId::ConnectionDirection
+            | ComponentId::Script => continue,
+        };
+        copy(entity, &mut edited);
+    }
     edited
 }
 
