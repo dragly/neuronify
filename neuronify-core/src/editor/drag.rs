@@ -12,6 +12,7 @@ use crate::simulation::model::Myelination;
 use super::history::Recording;
 
 pub(super) const MOST_SEGMENTS: usize = 1000;
+const DRAGGED: usize = 0;
 
 pub struct Drag {
     entity: Entity,
@@ -194,7 +195,7 @@ impl Reached {
             free: vec![false],
             links: Vec::new(),
         };
-        let mut index = HashMap::from([(entity, 0)]);
+        let mut index = HashMap::from([(entity, DRAGGED)]);
         let mut queue = VecDeque::from([entity]);
         while let Some(node) = queue.pop_front() {
             for &cable in cables.at.get(&node).into_iter().flatten() {
@@ -269,15 +270,15 @@ impl Pose {
             })
             .collect();
         let mut fixed = vec![0.0; count];
-        fixed[0] = 1.0;
+        fixed[DRAGGED] = 1.0;
         let follows = harmonic(&reached.free, &edges, &fixed);
         let mut coupling = vec![0.0; count];
         for &Edge { from, to } in &edges {
             coupling[from] += follows[to] - follows[from];
             coupling[to] += follows[from] - follows[to];
         }
-        let anchors: Vec<Anchor> = (1..count)
-            .filter(|&node| !reached.free[node] && coupling[node] > 0.0)
+        let anchors: Vec<Anchor> = (0..count)
+            .filter(|&node| node != DRAGGED && !reached.free[node] && coupling[node] > 0.0)
             .map(|node| Anchor {
                 node,
                 coupling: coupling[node],
@@ -287,7 +288,7 @@ impl Pose {
         let detached: Vec<Edge> = edges
             .iter()
             .copied()
-            .filter(|edge| edge.from != 0 && edge.to != 0)
+            .filter(|edge| edge.from != DRAGGED && edge.to != DRAGGED)
             .collect();
         let mut at_anchors = vec![0.0; count];
         for anchor in &anchors {
@@ -315,14 +316,14 @@ impl Pose {
             .map(|&Edge { from, to }| {
                 let edge = self.rest[from] - self.rest[to];
                 let turn = match (from, to) {
-                    (0, other) | (other, 0) => turns[other],
+                    (DRAGGED, other) | (other, DRAGGED) => turns[other],
                     _ => 0.5 * (turns[from] + turns[to]),
                 };
                 DVec2::from_angle(turn).rotate(edge) - edge
             })
             .collect();
         let mut fixed = vec![DVec2::ZERO; self.nodes.len()];
-        fixed[0] = target - self.rest[0];
+        fixed[DRAGGED] = target - self.rest[DRAGGED];
         let displacement = fit(&self.free, &self.edges, &fixed, &guide);
         let moved = (0..self.nodes.len())
             .filter(|&node| self.free[node])
@@ -336,7 +337,7 @@ impl Pose {
     }
 
     fn turns_towards(&mut self, target: DVec2) -> Vec<f64> {
-        let start = self.rest[0];
+        let start = self.rest[DRAGGED];
         let mut fixed = vec![0.0; self.nodes.len()];
         let (mut weighted, mut total) = (0.0, 0.0);
         for anchor in &mut self.anchors {
