@@ -1052,11 +1052,9 @@ impl visula::Simulation for Neuronify {
                     }
                     self.catch_glide(application);
                 }
-                let first = match self.caught
-                    || matches!(self.editor.tool, Tool::View | Tool::Edit | Tool::Stimulate)
-                {
+                let first = match self.caught {
                     true => FirstFinger::Press,
-                    false => FirstFinger::Wait,
+                    false => self.editor.tool.first_finger(),
                 };
                 let scale_factor = application.window.scale_factor();
                 let gesture = self

@@ -50,11 +50,7 @@ impl EmptyScene {
         let suggestion = *self
             .suggestion
             .get_or_insert_with(|| SUGGESTIONS[rand::thread_rng().gen_range(0..SUGGESTIONS.len())]);
-        let adding = !matches!(
-            tool,
-            Tool::View | Tool::Edit | Tool::Stimulate | Tool::Erase
-        );
-        (!adding).then_some(suggestion)
+        (!tool.adds()).then_some(suggestion)
     }
 }
 
