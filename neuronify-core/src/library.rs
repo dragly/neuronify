@@ -3,15 +3,17 @@ mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
 
+use std::collections::VecDeque;
+
 use chrono::{DateTime, Utc};
 
 use crate::components::Seconds;
 use crate::serialization::{self, Details, Meta, LONGEST_DESCRIPTION};
 
 #[cfg(target_arch = "wasm32")]
-use browser::Store;
+use browser::{Store, StoreError};
 #[cfg(not(target_arch = "wasm32"))]
-use folder::Store;
+use folder::{Store, StoreError};
 
 pub const UNTITLED: &str = "Untitled";
 const AUTOSAVE_DELAY: Seconds = Seconds(1.5);
@@ -30,7 +32,7 @@ pub struct Library {
     simulations: Vec<SavedSimulation>,
     store: Option<Store>,
     revision: u64,
-    problems: Vec<String>,
+    problems: VecDeque<StoreError>,
 }
 
 impl Library {
@@ -130,14 +132,14 @@ impl Library {
         };
         if let Some(store) = &mut self.store {
             if let Err(problem) = store.write(&self.simulations[index]) {
-                self.problems.push(problem);
+                self.problems.push_back(problem);
             }
         }
         self.changed();
     }
 
-    pub fn take_problem(&mut self) -> Option<String> {
-        (!self.problems.is_empty()).then(|| self.problems.remove(0))
+    pub fn take_problem(&mut self) -> Option<StoreError> {
+        self.problems.pop_front()
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -168,7 +170,7 @@ impl Library {
         if let Some(store) = &mut self.store {
             if let Err(problem) = store.rename(&old.details.name, simulation) {
                 *simulation = old;
-                self.problems.push(problem);
+                self.problems.push_back(problem);
             }
         }
         self.changed();
