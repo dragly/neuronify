@@ -610,14 +610,17 @@ impl LandingScreen {
                         | Card::Folder { .. } => None,
                     };
                     let previewed = match card {
-                        Card::More { section, .. } => self.cards(section)[CARDS_PER_SECTION - 1],
-                        Card::Folder { category } => Card::Example { category, index: 0 },
+                        Card::More { section, .. } => {
+                            self.cards(section).get(CARDS_PER_SECTION - 1).copied()
+                        }
+                        Card::Folder { category } => Some(Card::Example { category, index: 0 }),
                         card @ (Card::NewSimulation | Card::Saved(_) | Card::Example { .. }) => {
-                            card
+                            Some(card)
                         }
                     };
-                    let mut preview =
-                        preview_mut(&mut self.saved, &mut self.examples_by_category, previewed);
+                    let mut preview = previewed.and_then(|previewed| {
+                        preview_mut(&mut self.saved, &mut self.examples_by_category, previewed)
+                    });
                     if let Some(preview) = &mut preview {
                         preview.on_screen = on_screen;
                     }
@@ -652,37 +655,34 @@ impl LandingScreen {
                         Card::More { .. } | Card::Folder { .. } => {}
                     }
                     let thumbnail_painter = ui.painter_at(thumbnail);
-                    match (card, preview) {
-                        (Card::NewSimulation, _) => {
+                    match (card, preview, made_with.as_deref()) {
+                        (Card::NewSimulation, _, _) => {
                             paint_plus(&thumbnail_painter, thumbnail, colors.subtext)
                         }
-                        (Card::More { .. }, preview) => paint_stack(
+                        (Card::More { .. }, preview, _) => paint_stack(
                             &thumbnail_painter,
                             thumbnail,
                             preview,
                             theme,
                             &mut self.still_drawing_deadline,
                         ),
-                        (Card::Folder { .. }, preview) => paint_folder(
+                        (Card::Folder { .. }, preview, _) => paint_folder(
                             &thumbnail_painter,
                             thumbnail,
                             preview,
                             theme,
                             &mut self.still_drawing_deadline,
                         ),
-                        (_, Some(preview)) => preview.paint(
+                        (Card::Saved(_) | Card::Example { .. }, Some(preview), _) => preview.paint(
                             &thumbnail_painter,
                             thumbnail,
                             theme,
                             &mut self.still_drawing_deadline,
                         ),
-                        (_, None) if made_with.is_some() => paint_too_new(
-                            &thumbnail_painter,
-                            thumbnail,
-                            made_with.as_deref().unwrap_or_default(),
-                            colors.subtext,
-                        ),
-                        (_, None) => {}
+                        (Card::Saved(_) | Card::Example { .. }, None, Some(app)) => {
+                            paint_too_new(&thumbnail_painter, thumbnail, app, colors.subtext)
+                        }
+                        (Card::Saved(_) | Card::Example { .. }, None, None) => {}
                     }
                     let name_position = pos2(
                         rect.left() + CARD_PADDING,
