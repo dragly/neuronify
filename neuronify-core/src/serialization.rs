@@ -56,6 +56,7 @@ use serde::{Deserialize, Serialize};
 use crate::components::{Milliseconds, Seconds};
 use crate::constants::{DEFAULT_SPEED, SPEEDS};
 use container::Part;
+pub use current::ComponentId;
 
 #[macro_use]
 mod schema;
