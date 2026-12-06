@@ -22,7 +22,7 @@ const MILLI: f64 = 1e3;
 const MICRO: f64 = 1e6;
 const NANO: f64 = 1e9;
 
-use super::{LegacyEdge, LegacyNode, LegacySimulation};
+use super::{LegacyEdge, LegacyEngine, LegacyNode, LegacySimulation};
 
 const PIXELS_PER_UNIT: f32 = 50.0 / 2.0;
 const NEXT_TUTORIAL: &str = "Next tutorial ›";
@@ -367,32 +367,20 @@ fn spawn_edge(world: &mut World, edge: &LegacyEdge, node_entities: &[Entity]) {
     } else {
         Meter::of(world, to).map(|meter| (meter, to, from))
     };
-    match edge.filename.as_str() {
-        "edges/CurrentSynapse.qml" => {
-            let e = &edge.engine;
-            let synapse = CurrentSynapse {
-                tau: Milliseconds(e.tau.unwrap_or(0.002) * MILLI),
-                maximum_current: Nanoamperes(e.maximum_current.unwrap_or(3e-9) * NANO),
-                delay: Milliseconds(e.delay.unwrap_or(0.005) * MILLI),
-                alpha_function: e.alpha_function.unwrap_or(false),
-                exponential: e.exponential.unwrap_or(0.0),
-                linear: e.linear.unwrap_or(0.0),
-                triggers: Vec::new(),
-            };
-            world.spawn((connection, synapse, Deletable {}));
+    match (edge.filename.as_str(), meter_and_neuron) {
+        ("edges/CurrentSynapse.qml", _) => {
+            world.spawn((connection, current_synapse(&edge.engine), Deletable {}));
         }
-        "edges/ImmediateFireSynapse.qml" => {
+        ("edges/ImmediateFireSynapse.qml", _) => {
             world.spawn((connection, ImmediateFireSynapse, Deletable {}));
         }
-        "edges/MeterEdge.qml" | "Edge.qml" if meter_and_neuron.is_some() => {
-            if let Some((kind, meter, neuron)) = meter_and_neuron {
-                kind.wire(world, neuron, meter);
-            }
+        ("edges/MeterEdge.qml" | "Edge.qml", Some((kind, meter, neuron))) => {
+            kind.wire(world, neuron, meter);
         }
-        "edges/MeterEdge.qml" => {
+        ("edges/MeterEdge.qml", None) => {
             world.spawn((connection,));
         }
-        "Edge.qml" => {
+        ("Edge.qml", None) => {
             if world.get::<&LeakyNeuron>(to).is_err() {
                 return;
             }
@@ -400,20 +388,22 @@ fn spawn_edge(world: &mut World, edge: &LegacyEdge, node_entities: &[Entity]) {
                 world.spawn((connection, Deletable {}));
                 return;
             }
-            let e = &edge.engine;
-            let synapse = CurrentSynapse {
-                tau: Milliseconds(e.tau.unwrap_or(0.002) * MILLI),
-                maximum_current: Nanoamperes(e.maximum_current.unwrap_or(3e-9) * NANO),
-                delay: Milliseconds(e.delay.unwrap_or(0.005) * MILLI),
-                alpha_function: e.alpha_function.unwrap_or(false),
-                exponential: e.exponential.unwrap_or(0.0),
-                linear: e.linear.unwrap_or(0.0),
-                triggers: Vec::new(),
-            };
-            world.spawn((connection, synapse, Deletable {}));
+            world.spawn((connection, current_synapse(&edge.engine), Deletable {}));
         }
         _ => {
             world.spawn((connection, Deletable {}));
         }
+    }
+}
+
+fn current_synapse(engine: &LegacyEngine) -> CurrentSynapse {
+    CurrentSynapse {
+        tau: Milliseconds(engine.tau.unwrap_or(0.002) * MILLI),
+        maximum_current: Nanoamperes(engine.maximum_current.unwrap_or(3e-9) * NANO),
+        delay: Milliseconds(engine.delay.unwrap_or(0.005) * MILLI),
+        alpha_function: engine.alpha_function.unwrap_or(false),
+        exponential: engine.exponential.unwrap_or(0.0),
+        linear: engine.linear.unwrap_or(0.0),
+        triggers: Vec::new(),
     }
 }
