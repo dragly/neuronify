@@ -530,7 +530,7 @@ impl Network {
                             time + dt
                         }
                     }
-                    _ => {
+                    Rhythm::Regular { .. } | Rhythm::Poisson { .. } | Rhythm::Manual => {
                         generator.since = Milliseconds::ZERO;
                         time
                     }

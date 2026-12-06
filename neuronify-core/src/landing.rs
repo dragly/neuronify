@@ -516,10 +516,12 @@ impl LandingScreen {
                 let card = &self.saved[index];
                 let (description, description_rows) = match &card.preview {
                     Err(Unopenable::Damaged(error)) => (error.clone(), 1),
-                    _ if !card.details.description.is_empty() => {
+                    Ok(_) | Err(Unopenable::TooNew { .. })
+                        if !card.details.description.is_empty() =>
+                    {
                         (card.details.description.clone(), rows)
                     }
-                    _ => (
+                    Ok(_) | Err(Unopenable::TooNew { .. }) => (
                         edited(
                             card.modified.with_timezone(&Local).naive_local(),
                             Local::now().date_naive(),
@@ -547,7 +549,9 @@ impl LandingScreen {
         let colors = Colors::of(self.theme);
         let name_color = match card {
             Card::More { .. } => colors.accent,
-            _ => colors.text,
+            Card::NewSimulation | Card::Saved(_) | Card::Example { .. } | Card::Folder { .. } => {
+                colors.text
+            }
         };
         let layout = |text: String, size: f32, color: Color32, max_rows: usize| {
             let mut job = LayoutJob::simple(text, FontId::proportional(size), color, width);
@@ -600,12 +604,17 @@ impl LandingScreen {
                     let on_screen = ui.is_rect_visible(rect);
                     let made_with = match card {
                         Card::Saved(index) => self.saved[index].made_with(),
-                        _ => None,
+                        Card::NewSimulation
+                        | Card::Example { .. }
+                        | Card::More { .. }
+                        | Card::Folder { .. } => None,
                     };
                     let previewed = match card {
                         Card::More { section, .. } => self.cards(section)[CARDS_PER_SECTION - 1],
                         Card::Folder { category } => Card::Example { category, index: 0 },
-                        card => card,
+                        card @ (Card::NewSimulation | Card::Saved(_) | Card::Example { .. }) => {
+                            card
+                        }
                     };
                     let mut preview =
                         preview_mut(&mut self.saved, &mut self.examples_by_category, previewed);
@@ -636,8 +645,11 @@ impl LandingScreen {
                         rect.min + vec2(CARD_PADDING, CARD_PADDING),
                         thumbnail_size,
                     );
-                    if !matches!(card, Card::More { .. } | Card::Folder { .. }) {
-                        painter.rect_filled(thumbnail, THUMBNAIL_RADIUS, colors.background);
+                    match card {
+                        Card::NewSimulation | Card::Saved(_) | Card::Example { .. } => {
+                            painter.rect_filled(thumbnail, THUMBNAIL_RADIUS, colors.background);
+                        }
+                        Card::More { .. } | Card::Folder { .. } => {}
                     }
                     let thumbnail_painter = ui.painter_at(thumbnail);
                     match (card, preview) {

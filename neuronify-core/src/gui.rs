@@ -647,10 +647,7 @@ fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Control
                         connection_view.set_in(controls.world);
                         controls.editor.mark_settings_changed();
                     }
-                    if matches!(
-                        connection_view,
-                        ConnectionView::LastSelected | ConnectionView::Rings
-                    ) {
+                    if connection_view.follows_selection() {
                         let mut direction = ConnectionDirection::of(controls.world);
                         stacked_row(ui, chrome, "Direction", |ui| {
                             segmented(

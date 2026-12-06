@@ -18,13 +18,13 @@ pub enum Element {
 
 impl Element {
     pub fn is_neuron(self) -> bool {
-        matches!(
-            self,
+        match self {
             Element::ExcitatoryNeuron
-                | Element::InhibitoryNeuron
-                | Element::AdaptiveNeuron
-                | Element::BurstNeuron
-        )
+            | Element::InhibitoryNeuron
+            | Element::AdaptiveNeuron
+            | Element::BurstNeuron => true,
+            Element::Stimulus(_) | Element::Note => false,
+        }
     }
 
     pub fn is_stimulus(self) -> bool {

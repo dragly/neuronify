@@ -349,6 +349,13 @@ pub enum ConnectionView {
 impl Setting for ConnectionView {}
 
 impl ConnectionView {
+    pub fn follows_selection(self) -> bool {
+        match self {
+            ConnectionView::LastSelected | ConnectionView::Rings => true,
+            ConnectionView::All | ConnectionView::None => false,
+        }
+    }
+
     pub fn shows(
         &self,
         connection: &Connection,
