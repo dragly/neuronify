@@ -481,7 +481,9 @@ impl Engine {
         let tree = self.network.tree_mut(place.tree);
         match place.soma {
             Some(Firing::Rule(soma)) => tree.fire(soma),
-            _ => tree.kick(place.point, neuronify_engine::KICK_DURATION),
+            Some(Firing::Crossing(_)) | None => {
+                tree.kick(place.point, neuronify_engine::KICK_DURATION)
+            }
         }
     }
 

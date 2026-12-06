@@ -58,11 +58,17 @@ impl Corner {
     ];
 
     fn is_top(self) -> bool {
-        matches!(self, Corner::TopLeft | Corner::TopRight)
+        match self {
+            Corner::TopLeft | Corner::TopRight => true,
+            Corner::BottomLeft | Corner::BottomRight => false,
+        }
     }
 
     fn is_right(self) -> bool {
-        matches!(self, Corner::TopRight | Corner::BottomRight)
+        match self {
+            Corner::TopRight | Corner::BottomRight => true,
+            Corner::TopLeft | Corner::BottomLeft => false,
+        }
     }
 
     fn opposite(self) -> Corner {

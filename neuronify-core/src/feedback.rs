@@ -234,7 +234,9 @@ impl Feedback {
         }
         match self.hold_ring {
             Some(HoldRing::Holding { target, .. }) => Some(target),
-            _ => pointer.editor.picked(),
+            Some(HoldRing::Fading { .. } | HoldRing::Grabbed { .. }) | None => {
+                pointer.editor.picked()
+            }
         }
     }
 
@@ -298,7 +300,7 @@ impl Feedback {
                 let flash = ring.look(now).map_or(0.0, |look| look.opacity);
                 return (None, flash);
             }
-            _ => {}
+            Some(HoldRing::Fading { .. }) | None => {}
         }
         let progress = pointer
             .dwell_progress(now)

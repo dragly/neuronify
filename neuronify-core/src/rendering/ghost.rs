@@ -107,7 +107,11 @@ impl Ghost {
         let sway = Vec3::new(phase.sin(), 0.0, (1.3 * phase).sin()) * SWAY * self.feel.looseness;
         let neuron_type = match self.element {
             Element::InhibitoryNeuron => NeuronType::Inhibitory,
-            _ => NeuronType::Excitatory,
+            Element::ExcitatoryNeuron
+            | Element::AdaptiveNeuron
+            | Element::BurstNeuron
+            | Element::Stimulus(_)
+            | Element::Note => NeuronType::Excitatory,
         };
         Some(Sphere {
             position: self.position + sway,
