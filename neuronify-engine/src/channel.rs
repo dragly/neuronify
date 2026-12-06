@@ -59,7 +59,14 @@ pub enum Kinetics {
         beta: Rate,
         steady: Option<Rate<f64>>,
     },
-    Formula(fn(Millivolts, Celsius) -> (f64, Milliseconds)),
+    ATypeActivation,
+    ATypeInactivation,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Approach {
+    steady: f64,
+    time_constant: Milliseconds,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -79,7 +86,8 @@ impl Gate {
                 let (alpha, beta) = (alpha.at(voltage), beta.at(voltage));
                 alpha / (alpha + beta)
             }
-            Kinetics::Formula(formula) => formula(voltage, celsius).0,
+            Kinetics::ATypeActivation => a_type_activation(voltage, celsius).steady,
+            Kinetics::ATypeInactivation => a_type_inactivation(voltage, celsius).steady,
         }
     }
 
@@ -88,7 +96,10 @@ impl Gate {
             Kinetics::Rates { alpha, beta, .. } => {
                 alpha.at(voltage) * factor + beta.at(voltage) * factor
             }
-            Kinetics::Formula(formula) => 1.0 / formula(voltage, celsius).1,
+            Kinetics::ATypeActivation => 1.0 / a_type_activation(voltage, celsius).time_constant,
+            Kinetics::ATypeInactivation => {
+                1.0 / a_type_inactivation(voltage, celsius).time_constant
+            }
         }
     }
 }
@@ -118,21 +129,25 @@ fn per_millivolt(celsius: Celsius) -> PerMillivolt {
     PerMillivolt(1e-3 * FARADAY / (GAS_CONSTANT * (ZERO_CELSIUS + celsius.0)))
 }
 
-fn a_type_activation(voltage: Millivolts, celsius: Celsius) -> (f64, Milliseconds) {
+fn a_type_activation(voltage: Millivolts, celsius: Celsius) -> Approach {
     let charge = -1.5 - 1.0 / (1.0 + ((voltage + Millivolts(40.0)) / Millivolts(5.0)).exp());
     let exponent = charge * (voltage - Millivolts(11.0)) * per_millivolt(celsius);
     let alpha = exponent.exp();
     let beta = (0.55 * exponent).exp();
     let speed = 5.0f64.powf((celsius - Celsius(24.0)) / Celsius(10.0));
     let rate = Kilohertz(speed * 0.05 * (1.0 + alpha));
-    let time_constant = (beta / rate).max(Milliseconds(0.1));
-    (1.0 / (1.0 + alpha), time_constant)
+    Approach {
+        steady: 1.0 / (1.0 + alpha),
+        time_constant: (beta / rate).max(Milliseconds(0.1)),
+    }
 }
 
-fn a_type_inactivation(voltage: Millivolts, celsius: Celsius) -> (f64, Milliseconds) {
+fn a_type_inactivation(voltage: Millivolts, celsius: Celsius) -> Approach {
     let alpha = (3.0 * (voltage + Millivolts(56.0)) * per_millivolt(celsius)).exp();
-    let time_constant = Milliseconds(0.26 * (voltage + Millivolts(50.0)).0).max(Milliseconds(2.0));
-    (1.0 / (1.0 + alpha), time_constant)
+    Approach {
+        steady: 1.0 / (1.0 + alpha),
+        time_constant: Milliseconds(0.26 * (voltage + Millivolts(50.0)).0).max(Milliseconds(2.0)),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize)]
@@ -297,11 +312,11 @@ impl ChannelId {
                 gates: vec![
                     Gate {
                         power: 1,
-                        kinetics: Kinetics::Formula(a_type_activation),
+                        kinetics: Kinetics::ATypeActivation,
                     },
                     Gate {
                         power: 1,
-                        kinetics: Kinetics::Formula(a_type_inactivation),
+                        kinetics: Kinetics::ATypeInactivation,
                     },
                 ],
                 reference_celsius: Celsius(24.0),
@@ -339,7 +354,9 @@ mod tests {
         let voltage = Millivolts(voltage);
         match gate.kinetics {
             Kinetics::Rates { alpha, beta, .. } => (alpha.at(voltage).0, beta.at(voltage).0),
-            Kinetics::Formula(_) => panic!("a formula gate has no rates"),
+            Kinetics::ATypeActivation | Kinetics::ATypeInactivation => {
+                panic!("a formula gate has no rates")
+            }
         }
     }
 
