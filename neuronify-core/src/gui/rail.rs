@@ -57,19 +57,29 @@ const CARD_PICTURE: Vec2 = vec2(80.0, 40.0);
 const TOUCH_CURRENTS: (RangeInclusive<Nanoamperes>, Nanoamperes) =
     (Nanoamperes(0.0)..=Nanoamperes(1.0), Nanoamperes(0.01));
 const STIMULUS_HINT: &str = "Press and drag to place a stimulus and connect it to a neuron.";
-const CONNECTION_MODES: [(ConnectionMode, &str, &str); 3] = [
-    (ConnectionMode::One, "Single", "Connect to a single neuron"),
-    (
-        ConnectionMode::Chain,
-        "Chain",
-        "Connect in a chain by pausing briefly on each neuron",
-    ),
-    (
-        ConnectionMode::FanOut,
-        "Spread",
-        "Connect one source to several neurons by pausing briefly on each",
-    ),
+const CONNECTION_MODES: [ConnectionMode; 3] = [
+    ConnectionMode::One,
+    ConnectionMode::Chain,
+    ConnectionMode::FanOut,
 ];
+
+fn mode_label(mode: ConnectionMode) -> &'static str {
+    match mode {
+        ConnectionMode::One => "Single",
+        ConnectionMode::Chain => "Chain",
+        ConnectionMode::FanOut => "Spread",
+    }
+}
+
+fn mode_hint(mode: ConnectionMode) -> &'static str {
+    match mode {
+        ConnectionMode::One => "Connect to a single neuron",
+        ConnectionMode::Chain => "Connect in a chain by pausing briefly on each neuron",
+        ConnectionMode::FanOut => {
+            "Connect one source to several neurons by pausing briefly on each"
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Slot {
@@ -515,7 +525,7 @@ impl Rail {
                         ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
                         heading(ui, chrome, STROKE_HEADING, ROW_INSET);
                         let mut picked = None;
-                        for (candidate, label, hint) in CONNECTION_MODES {
+                        for candidate in CONNECTION_MODES {
                             let on = candidate == mode;
                             let color = if on { chrome.accent } else { chrome.text };
                             let paint = |painter: &Painter, glyph: Rect| {
@@ -523,6 +533,7 @@ impl Rail {
                                     Rect::from_center_size(glyph.center(), Vec2::splat(ITEM_ICON));
                                 paint_connection_mode(painter, candidate, icon, color);
                             };
+                            let (label, hint) = (mode_label(candidate), mode_hint(candidate));
                             if choice(ui, chrome, label, hint, on, paint).clicked() {
                                 picked = Some(candidate);
                             }
@@ -1116,11 +1127,7 @@ fn stroke_button(ui: &mut Ui, chrome: &Chrome, mode: ConnectionMode, open: bool)
     let color = if chosen { chrome.accent } else { chrome.text };
     let icon = Rect::from_center_size(rect.center(), Vec2::splat(ITEM_ICON));
     paint_connection_mode(painter, mode, icon, color);
-    let name = CONNECTION_MODES
-        .iter()
-        .find(|(candidate, _, _)| *candidate == mode)
-        .map_or("", |(_, name, _)| name);
-    let label = format!("{STROKE_HEADING}: {name}");
+    let label = format!("{STROKE_HEADING}: {}", mode_label(mode));
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
     response.on_hover_text(label)
 }
