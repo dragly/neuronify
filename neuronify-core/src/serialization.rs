@@ -49,13 +49,17 @@
 //! To change a range, add a version too,
 //! and let its upgrade move values from the old range into the new one where it can.
 
-use hecs::{serialize::column::serialize, ComponentError, World};
+use std::fmt;
+use std::str::Utf8Error;
+
+use hecs::{serialize::column::serialize, ComponentError, NoSuchEntity, World};
 use postcard::ser_flavors::Flavor;
 use serde::{Deserialize, Serialize};
 
 use crate::components::{Milliseconds, Seconds};
 use crate::constants::{DEFAULT_SPEED, SPEEDS};
-use container::Part;
+use column::ColumnError;
+use container::{IndexError, Part};
 pub use current::ComponentId;
 
 #[macro_use]
@@ -98,7 +102,6 @@ const META_VERSION: u32 = 1;
 const LONGEST_META: usize = 64 * 1024;
 const LONGEST_APP: usize = 40;
 const WORLD: &str = "world";
-const TOO_NEW: &str = "The save file was made with a newer Neuronify";
 
 type Upgrade = fn(&mut World) -> Result<(), ComponentError>;
 
@@ -167,25 +170,117 @@ enum Contents<'a> {
     Parts(Vec<Part<'a>>),
 }
 
-enum Unreadable {
+#[derive(Debug)]
+pub enum LoadError {
     TooNew,
-    Damaged(String),
+    Damaged(Damage),
 }
 
-pub fn save(world: &World, time: Milliseconds, speed: f64, meta: &Meta) -> Result<Vec<u8>, String> {
+#[derive(Debug)]
+pub enum Damage {
+    NotNeuronify,
+    EndsBeforeVersion,
+    ContainerVersionZero,
+    Index(IndexError),
+    NoSimulation,
+    WorldVersionZero,
+    EndsBeforeTime,
+    EndsBeforeSpeed,
+    Columns(ColumnError),
+    Upgrade { from: u32, error: ComponentError },
+    Copies(NoSuchEntity),
+    NotText(Utf8Error),
+    Legacy(crate::legacy::LegacyError),
+    TooManyElements,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum SaveError {
+    Encode(postcard::Error),
+    IndexTooLong,
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            LoadError::TooNew => {
+                formatter.write_str("The save file was made with a newer Neuronify")
+            }
+            LoadError::Damaged(damage) => damage.fmt(formatter),
+        }
+    }
+}
+
+impl fmt::Display for Damage {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Damage::NotNeuronify => formatter.write_str("This is not a Neuronify save file"),
+            Damage::EndsBeforeVersion => {
+                formatter.write_str("The save file ends before its version")
+            }
+            Damage::ContainerVersionZero => formatter.write_str("The save file has version 0"),
+            Damage::Index(error) => error.fmt(formatter),
+            Damage::NoSimulation => formatter.write_str("The save file holds no simulation"),
+            Damage::WorldVersionZero => {
+                formatter.write_str("The simulation in the save file has version 0")
+            }
+            Damage::EndsBeforeTime => {
+                formatter.write_str("The save file ends before its simulation time")
+            }
+            Damage::EndsBeforeSpeed => {
+                formatter.write_str("The save file ends before its simulation speed")
+            }
+            Damage::Columns(error) => write!(formatter, "Could not read save file: {error}"),
+            Damage::Upgrade { from, error } => write!(
+                formatter,
+                "Could not upgrade the save file from version {from}: {error}"
+            ),
+            Damage::Copies(error) => write!(formatter, "Could not upgrade the save file: {error}"),
+            Damage::NotText(error) => write!(formatter, "File is not UTF-8: {error}"),
+            Damage::Legacy(error) => error.fmt(formatter),
+            Damage::TooManyElements => {
+                formatter.write_str("The file holds more elements than a simulation can have")
+            }
+        }
+    }
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            SaveError::Encode(error) => write!(formatter, "Could not save: {error}"),
+            SaveError::IndexTooLong => formatter.write_str("Could not save: the index is too long"),
+        }
+    }
+}
+
+impl From<Damage> for LoadError {
+    fn from(damage: Damage) -> LoadError {
+        LoadError::Damaged(damage)
+    }
+}
+
+impl From<ColumnError> for LoadError {
+    fn from(error: ColumnError) -> LoadError {
+        LoadError::Damaged(Damage::Columns(error))
+    }
+}
+
+pub fn save(
+    world: &World,
+    time: Milliseconds,
+    speed: f64,
+    meta: &Meta,
+) -> Result<Vec<u8>, SaveError> {
     let mut serializer = postcard::Serializer {
         output: postcard::ser_flavors::StdVec::new(),
     };
-    serialize(world, &mut current::SaveContext, &mut serializer)
-        .map_err(|e| format!("Could not save: {e}"))?;
-    let columns = serializer
-        .output
-        .finalize()
-        .map_err(|e| format!("Could not save: {e}"))?;
+    serialize(world, &mut current::SaveContext, &mut serializer).map_err(SaveError::Encode)?;
+    let columns = serializer.output.finalize().map_err(SaveError::Encode)?;
     let mut body = time.0.to_le_bytes().to_vec();
     body.extend_from_slice(&speed.to_le_bytes());
     body.extend_from_slice(&columns);
-    let meta = postcard::to_stdvec(meta).map_err(|e| format!("Could not save: {e}"))?;
+    let meta = postcard::to_stdvec(meta).map_err(SaveError::Encode)?;
     write_parts(&[
         Part {
             kind: META,
@@ -200,7 +295,7 @@ pub fn save(world: &World, time: Milliseconds, speed: f64, meta: &Meta) -> Resul
     ])
 }
 
-fn write_parts(parts: &[Part]) -> Result<Vec<u8>, String> {
+fn write_parts(parts: &[Part]) -> Result<Vec<u8>, SaveError> {
     let mut bytes = MAGIC.to_vec();
     bytes.extend_from_slice(&CONTAINER_VERSION.to_le_bytes());
     bytes.extend(container::write(parts)?);
@@ -208,7 +303,7 @@ fn write_parts(parts: &[Part]) -> Result<Vec<u8>, String> {
 }
 
 /// Reads a save file of any version and upgrades it to the current one.
-pub fn load(bytes: &[u8]) -> Result<SavedWorld, String> {
+pub fn load(bytes: &[u8]) -> Result<SavedWorld, LoadError> {
     let mut saved = read(bytes)?;
     bounds::bound(&mut saved.world);
     Ok(saved)
@@ -228,16 +323,6 @@ pub fn meta(bytes: &[u8]) -> Option<Meta> {
         app: meta.app.chars().take(LONGEST_APP).collect(),
         ..meta
     })
-}
-
-pub fn is_too_new(bytes: &[u8]) -> bool {
-    match contents(bytes) {
-        Ok(Contents::World { .. }) | Err(Unreadable::Damaged(_)) => false,
-        Ok(Contents::Parts(parts)) => {
-            world_of(&parts).is_some_and(|world| world.version > WORLD_VERSION)
-        }
-        Err(Unreadable::TooNew) => true,
-    }
 }
 
 pub fn with_details(bytes: &[u8], details: &Details) -> Option<Vec<u8>> {
@@ -263,20 +348,19 @@ pub fn with_details(bytes: &[u8], details: &Details) -> Option<Vec<u8>> {
     write_parts(&[vec![meta], others].concat()).ok()
 }
 
-fn contents(bytes: &[u8]) -> Result<Contents<'_>, Unreadable> {
-    let damaged = |problem: &str| Unreadable::Damaged(problem.to_owned());
+fn contents(bytes: &[u8]) -> Result<Contents<'_>, LoadError> {
     let (version, body) = bytes
         .strip_prefix(MAGIC)
-        .ok_or_else(|| damaged("This is not a Neuronify save file"))?
+        .ok_or(Damage::NotNeuronify)?
         .split_first_chunk()
-        .ok_or_else(|| damaged("The save file ends before its version"))?;
+        .ok_or(Damage::EndsBeforeVersion)?;
     match u32::from_le_bytes(*version) {
-        0 => Err(damaged("The save file has version 0")),
+        0 => Err(Damage::ContainerVersionZero.into()),
         version @ 1..CONTAINER_VERSION => Ok(Contents::World { version, body }),
-        CONTAINER_VERSION => container::read(body)
-            .map(Contents::Parts)
-            .map_err(Unreadable::Damaged),
-        _ => Err(Unreadable::TooNew),
+        CONTAINER_VERSION => Ok(Contents::Parts(
+            container::read(body).map_err(Damage::Index)?,
+        )),
+        _ => Err(LoadError::TooNew),
     }
 }
 
@@ -284,117 +368,112 @@ fn world_of<'a>(parts: &[Part<'a>]) -> Option<Part<'a>> {
     parts.iter().find(|part| part.kind == WORLD).copied()
 }
 
-fn read(bytes: &[u8]) -> Result<SavedWorld, String> {
-    let (version, body) = match contents(bytes) {
-        Ok(Contents::World { version, body }) => (version, body),
-        Ok(Contents::Parts(parts)) => {
-            let world = world_of(&parts).ok_or("The save file holds no simulation")?;
+fn read(bytes: &[u8]) -> Result<SavedWorld, LoadError> {
+    let (version, body) = match contents(bytes)? {
+        Contents::World { version, body } => (version, body),
+        Contents::Parts(parts) => {
+            let world = world_of(&parts).ok_or(Damage::NoSimulation)?;
             (world.version, world.bytes)
         }
-        Err(Unreadable::TooNew) => return Err(TOO_NEW.to_owned()),
-        Err(Unreadable::Damaged(problem)) => return Err(problem),
     };
     read_world(version, body)
 }
 
-fn read_world(version: u32, body: &[u8]) -> Result<SavedWorld, String> {
+fn read_world(version: u32, body: &[u8]) -> Result<SavedWorld, LoadError> {
     let (mut world, time, speed) = match version {
         1 => (v1::deserialize(body)?, 0.0, DEFAULT_SPEED),
         2 => (v2::deserialize(body)?, 0.0, DEFAULT_SPEED),
         3 => (v3::deserialize(body)?, 0.0, DEFAULT_SPEED),
         4 => (v4::deserialize(body)?, 0.0, DEFAULT_SPEED),
         5 => {
-            let (time, body) = split_f64(body, "simulation time")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
             (v5::deserialize(body)?, time, DEFAULT_SPEED)
         }
         6 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v6::deserialize(body)?, time, speed)
         }
         7 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v7::deserialize(body)?, time, speed)
         }
         8 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v8::deserialize(body)?, time, speed)
         }
         9 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v9::deserialize(body)?, time, speed)
         }
         10 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v10::deserialize(body)?, time, speed)
         }
         11 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v11::deserialize(body)?, time, speed)
         }
         12 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v12::deserialize(body)?, time, speed)
         }
         13 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v13::deserialize(body)?, time, speed)
         }
         14 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v14::deserialize(body)?, time, speed)
         }
         15 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v15::deserialize(body)?, time, speed)
         }
         16 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v16::deserialize(body)?, time, speed)
         }
         17 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v17::deserialize(body)?, time, speed)
         }
         18 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v18::deserialize(body)?, time, speed)
         }
         19 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (v19::deserialize(body)?, time, speed)
         }
         20 => {
-            let (time, body) = split_f64(body, "simulation time")?;
-            let (speed, body) = split_f64(body, "simulation speed")?;
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (current::deserialize(body)?, time, speed)
         }
-        0 => return Err("The simulation in the save file has version 0".to_owned()),
-        _ => return Err(TOO_NEW.to_owned()),
+        0 => return Err(Damage::WorldVersionZero.into()),
+        _ => return Err(LoadError::TooNew),
     };
     for (from, upgrade) in (1..WORLD_VERSION).zip(UPGRADES) {
         if from >= version {
-            upgrade(&mut world).map_err(|error| {
-                format!("Could not upgrade the save file from version {from}: {error}")
-            })?;
+            upgrade(&mut world).map_err(|error| Damage::Upgrade { from, error })?;
         }
     }
     if version < WORLD_VERSION {
-        world = current::from_copies(&world)
-            .map_err(|error| format!("Could not upgrade the save file: {error}"))?;
+        world = current::from_copies(&world).map_err(Damage::Copies)?;
     }
     let time = match version {
         ..15 => Seconds(time).to_milliseconds(),
@@ -427,15 +506,13 @@ fn snapped_speed(speed: f64) -> f64 {
         .unwrap_or(DEFAULT_SPEED)
 }
 
-fn split_f64<'a>(bytes: &'a [u8], name: &str) -> Result<(f64, &'a [u8]), String> {
-    let (value, rest) = bytes
-        .split_first_chunk()
-        .ok_or_else(|| format!("The save file ends before its {name}"))?;
-    Ok((f64::from_le_bytes(*value), rest))
+fn split_f64(bytes: &[u8]) -> Option<(f64, &[u8])> {
+    let (value, rest) = bytes.split_first_chunk()?;
+    Some((f64::from_le_bytes(*value), rest))
 }
 
 /// Reads a legacy `.nfy` file (JSON) or a `.neuronify` save file.
-pub fn load_from_bytes(bytes: &[u8]) -> Result<SavedWorld, String> {
+pub fn load_from_bytes(bytes: &[u8]) -> Result<SavedWorld, LoadError> {
     if bytes.starts_with(MAGIC) {
         load(bytes)
     } else {
@@ -443,11 +520,11 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<SavedWorld, String> {
     }
 }
 
-fn load_legacy(bytes: &[u8]) -> Result<SavedWorld, String> {
-    let contents = std::str::from_utf8(bytes).map_err(|e| format!("File is not UTF-8: {e}"))?;
-    let simulation = crate::legacy::parse_legacy_nfy(contents)?;
+fn load_legacy(bytes: &[u8]) -> Result<SavedWorld, LoadError> {
+    let contents = std::str::from_utf8(bytes).map_err(Damage::NotText)?;
+    let simulation = crate::legacy::parse_legacy_nfy(contents).map_err(Damage::Legacy)?;
     if simulation.nodes.len() + simulation.edges.len() > column::MAXIMUM_ENTITY_ID as usize {
-        return Err("The file holds more elements than a simulation can have".into());
+        return Err(Damage::TooManyElements.into());
     }
     let mut world = World::new();
     crate::legacy::convert::spawn_legacy_simulation(&mut world, &simulation);
@@ -565,7 +642,8 @@ mod tests {
             r#"{{"fileFormatVersion":4,"nodes":[{}],"edges":[]}}"#,
             vec!["{}"; elements].join(",")
         );
-        assert!(load_from_bytes(json.as_bytes()).is_err_and(|e| e.contains("more elements")));
+        assert!(load_from_bytes(json.as_bytes())
+            .is_err_and(|e| e.to_string().contains("more elements")));
     }
 
     #[test]
@@ -596,7 +674,7 @@ mod tests {
     fn keeps_the_name_and_description() {
         let bytes = save(&World::new(), Milliseconds::ZERO, DEFAULT_SPEED, &details()).unwrap();
         assert_eq!(meta(&bytes), Some(details()));
-        assert!(!is_too_new(&bytes));
+        assert!(!matches!(load(&bytes), Err(LoadError::TooNew)));
     }
 
     #[test]
@@ -630,8 +708,7 @@ mod tests {
             },
         ])
         .unwrap();
-        assert!(load(&bytes).is_err_and(|e| e == TOO_NEW));
-        assert!(is_too_new(&bytes));
+        assert!(matches!(load(&bytes), Err(LoadError::TooNew)));
         assert_eq!(meta(&bytes), Some(details()));
     }
 
@@ -640,8 +717,7 @@ mod tests {
         let mut bytes = MAGIC.to_vec();
         bytes.extend_from_slice(&(CONTAINER_VERSION + 1).to_le_bytes());
         bytes.extend_from_slice(&[0; 32]);
-        assert!(load(&bytes).is_err_and(|e| e == TOO_NEW));
-        assert!(is_too_new(&bytes));
+        assert!(matches!(load(&bytes), Err(LoadError::TooNew)));
         assert_eq!(meta(&bytes), None);
         assert_eq!(with_details(&bytes, &Details::named("Renamed")), None);
     }
@@ -650,10 +726,15 @@ mod tests {
     fn damaged_files_are_not_too_new() {
         let mut bytes = save(&World::new(), Milliseconds::ZERO, DEFAULT_SPEED, &details()).unwrap();
         bytes.pop();
-        assert!(load(&bytes).is_err());
-        assert!(!is_too_new(&bytes));
-        assert!(!is_too_new(b"neuronify\0\0\0\0"));
-        assert!(!is_too_new(b"<!DOCTYPE html>"));
+        assert!(matches!(load(&bytes), Err(LoadError::Damaged(_))));
+        assert!(matches!(
+            load(b"neuronify\0\0\0\0"),
+            Err(LoadError::Damaged(_))
+        ));
+        assert!(matches!(
+            load(b"<!DOCTYPE html>"),
+            Err(LoadError::Damaged(_))
+        ));
     }
 
     #[test]
@@ -685,19 +766,19 @@ mod tests {
             bytes: &meta_bytes,
         }])
         .unwrap();
-        assert!(load(&bytes).is_err_and(|e| e.contains("no simulation")));
+        assert!(load(&bytes).is_err_and(|e| e.to_string().contains("no simulation")));
     }
 
     #[test]
     fn rejects_version_0() {
-        assert!(load(b"neuronify\0\0\0\0").is_err_and(|e| e.contains("version 0")));
+        assert!(load(b"neuronify\0\0\0\0").is_err_and(|e| e.to_string().contains("version 0")));
         let bytes = write_parts(&[Part {
             kind: WORLD,
             version: 0,
             bytes: &[],
         }])
         .unwrap();
-        assert!(load(&bytes).is_err_and(|e| e.contains("version 0")));
+        assert!(load(&bytes).is_err_and(|e| e.to_string().contains("version 0")));
     }
 
     #[test]
@@ -749,7 +830,7 @@ mod tests {
             })
         );
         assert_eq!(parts_of(&renamed)[1..], [thumbnail, world]);
-        assert!(is_too_new(&renamed));
+        assert!(matches!(load(&renamed), Err(LoadError::TooNew)));
     }
 
     #[test]
@@ -783,13 +864,13 @@ mod tests {
     #[test]
     fn rejects_truncated_time() {
         let truncated = b"neuronify\x05\0\0\0\0\0\0";
-        assert!(load(truncated).is_err_and(|e| e.contains("simulation time")));
+        assert!(load(truncated).is_err_and(|e| e.to_string().contains("simulation time")));
     }
 
     #[test]
     fn rejects_truncated_speed() {
         let truncated = b"neuronify\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-        assert!(load(truncated).is_err_and(|e| e.contains("simulation speed")));
+        assert!(load(truncated).is_err_and(|e| e.to_string().contains("simulation speed")));
     }
 
     fn varint(mut value: u64) -> Vec<u8> {
@@ -860,13 +941,13 @@ mod tests {
     #[test]
     fn rejects_an_entity_that_appears_twice_in_an_archetype() {
         let repeated = with_body(&[positions(&[0, 0])]);
-        assert!(load(&repeated).is_err_and(|e| e.contains("appears twice")));
+        assert!(load(&repeated).is_err_and(|e| e.to_string().contains("appears twice")));
     }
 
     #[test]
     fn rejects_an_entity_that_appears_in_two_archetypes() {
         let repeated = with_body(&[positions(&[0]), positions(&[0])]);
-        assert!(load(&repeated).is_err_and(|e| e.contains("appears twice")));
+        assert!(load(&repeated).is_err_and(|e| e.to_string().contains("appears twice")));
     }
 
     #[test]
@@ -874,7 +955,9 @@ mod tests {
         let mut archetype = varint(u32::MAX as u64);
         archetype.extend([1, 0]);
         let crafted = with_body(&[archetype]);
-        assert!(load(&crafted).is_err_and(|e| e.contains("more entities than it holds")));
+        assert!(
+            load(&crafted).is_err_and(|e| e.to_string().contains("more entities than it holds"))
+        );
     }
 
     #[test]
@@ -886,13 +969,15 @@ mod tests {
             archetype.extend(entity(id));
         }
         let crafted = with_body(&[archetype]);
-        assert!(load(&crafted).is_err_and(|e| e.contains("more entities than it holds")));
+        assert!(
+            load(&crafted).is_err_and(|e| e.to_string().contains("more entities than it holds"))
+        );
     }
 
     #[test]
     fn rejects_entity_ids_beyond_the_largest_world() {
         let far = with_body(&[positions(&[column::MAXIMUM_ENTITY_ID])]);
-        assert!(load(&far).is_err_and(|e| e.contains("too large")));
+        assert!(load(&far).is_err_and(|e| e.to_string().contains("too large")));
     }
 
     #[test]
@@ -902,7 +987,7 @@ mod tests {
         archetype.extend(entity(0));
         archetype.extend(vec![0; 24]);
         let repeated = with_body(&[archetype]);
-        assert!(load(&repeated).is_err_and(|e| e.contains("appears twice")));
+        assert!(load(&repeated).is_err_and(|e| e.to_string().contains("appears twice")));
     }
 
     #[test]
@@ -1516,8 +1601,8 @@ mod tests {
             panic!("a saved world reads back as parts");
         };
         let body = world_of(&parts).unwrap().bytes;
-        let (_, body) = split_f64(body, "simulation time").unwrap();
-        let (_, body) = split_f64(body, "simulation speed").unwrap();
+        let (_, body) = split_f64(body).unwrap();
+        let (_, body) = split_f64(body).unwrap();
         v20::deserialize(body).unwrap()
     }
 

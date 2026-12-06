@@ -1,4 +1,4 @@
-use neuronify_core::serialization::{is_too_new, load, meta, with_details, Details};
+use neuronify_core::serialization::{load, meta, with_details, Details, LoadError};
 
 const FROM_A_NEWER_NEURONIFY: &[u8] = include_bytes!("save_files/from_a_newer_neuronify.neuronify");
 const WITH_A_PART_FROM_A_NEWER_NEURONIFY: &[u8] =
@@ -13,8 +13,10 @@ fn a_file_from_a_newer_neuronify_shows_its_name_and_description_but_does_not_ope
         "Cells that fire in a grid of places as the animal explores."
     );
     assert_eq!(meta.app, "9.0.0");
-    assert!(is_too_new(FROM_A_NEWER_NEURONIFY));
-    assert!(load(FROM_A_NEWER_NEURONIFY).is_err());
+    assert!(matches!(
+        load(FROM_A_NEWER_NEURONIFY),
+        Err(LoadError::TooNew)
+    ));
 }
 
 #[test]
@@ -36,14 +38,13 @@ fn a_file_from_a_newer_neuronify_keeps_its_simulation_when_renamed() {
         ),
         ("Place cells", "Renamed here.", "9.0.0")
     );
-    assert!(is_too_new(&renamed));
+    assert!(matches!(load(&renamed), Err(LoadError::TooNew)));
     let world = &FROM_A_NEWER_NEURONIFY[FROM_A_NEWER_NEURONIFY.len() - 24..];
     assert!(renamed.ends_with(world));
 }
 
 #[test]
 fn a_part_from_a_newer_neuronify_does_not_keep_the_file_from_opening() {
-    assert!(!is_too_new(WITH_A_PART_FROM_A_NEWER_NEURONIFY));
     let saved = load(WITH_A_PART_FROM_A_NEWER_NEURONIFY).unwrap();
     assert!(!saved.world.is_empty());
     assert_eq!(

@@ -18,7 +18,7 @@ use crate::measurement::loudspeaker::{take_heard, Loudspeaker};
 use crate::measurement::Meter;
 use crate::note::Link;
 use crate::rendering::{canvas_bounds, EditorMarks, SceneRenderer, Theme};
-use crate::serialization::{Details, Meta, SavedWorld};
+use crate::serialization::{Details, LoadError, Meta, SaveError, SavedWorld};
 use glam::Vec3;
 use visula::winit::dpi::PhysicalPosition;
 use visula::winit::event::{ElementState, Event, MouseButton, TouchPhase, WindowEvent};
@@ -140,10 +140,60 @@ struct ReadFile {
     saved: SavedWorld,
 }
 
+enum FileFailure {
+    #[cfg(not(target_arch = "wasm32"))]
+    Read {
+        path: std::path::PathBuf,
+        error: std::io::Error,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    Write {
+        path: std::path::PathBuf,
+        error: std::io::Error,
+    },
+    #[cfg(target_arch = "wasm32")]
+    Browser(crate::web::ReadError),
+    Load(LoadError),
+    Save(SaveError),
+}
+
+impl std::fmt::Display for FileFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            FileFailure::Read { path, error } => {
+                write!(formatter, "Could not read {}: {error}", path.display())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            FileFailure::Write { path, error } => {
+                write!(formatter, "Could not write {}: {error}", path.display())
+            }
+            #[cfg(target_arch = "wasm32")]
+            FileFailure::Browser(error) => error.fmt(formatter),
+            FileFailure::Load(error) => error.fmt(formatter),
+            FileFailure::Save(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl From<LoadError> for FileFailure {
+    fn from(error: LoadError) -> FileFailure {
+        FileFailure::Load(error)
+    }
+}
+
+impl From<SaveError> for FileFailure {
+    fn from(error: SaveError) -> FileFailure {
+        FileFailure::Save(error)
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-fn read_file(path: &std::path::Path) -> Result<ReadFile, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+fn read_file(path: &std::path::Path) -> Result<ReadFile, FileFailure> {
+    let bytes = std::fs::read(path).map_err(|error| FileFailure::Read {
+        path: path.to_owned(),
+        error,
+    })?;
     let saved = crate::serialization::load_from_bytes(&bytes)?;
     Ok(ReadFile {
         details: details(&bytes, &file_stem(path)),
@@ -152,13 +202,13 @@ fn read_file(path: &std::path::Path) -> Result<ReadFile, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn file_from_command_line() -> Option<Result<(Origin, ReadFile), String>> {
+fn file_from_command_line() -> Option<Result<(Origin, ReadFile), FileFailure>> {
     let path = std::path::PathBuf::from(std::env::args_os().nth(1)?);
     Some(read_file(&path).map(|file| (path, file)))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn file_from_command_line() -> Option<Result<(Origin, ReadFile), String>> {
+fn file_from_command_line() -> Option<Result<(Origin, ReadFile), FileFailure>> {
     None
 }
 
@@ -487,12 +537,12 @@ impl Neuronify {
         }
     }
 
-    fn saved(&mut self) -> Result<Vec<u8>, String> {
+    fn saved(&mut self) -> Result<Vec<u8>, SaveError> {
         let meta = self.autosave.meta(&self.library, self.version);
         self.saved_as(&meta)
     }
 
-    fn saved_as(&mut self, meta: &Meta) -> Result<Vec<u8>, String> {
+    fn saved_as(&mut self, meta: &Meta) -> Result<Vec<u8>, SaveError> {
         self.engine.store(&mut self.world);
         crate::serialization::save(&self.world, self.time, self.speed, meta)
     }
@@ -511,10 +561,12 @@ impl Neuronify {
             name: file_stem(&path),
             ..meta
         };
-        let written = self.saved_as(&meta).and_then(|bytes| {
-            std::fs::write(&path, bytes)
-                .map_err(|error| format!("Could not write {}: {error}", path.display()))
-        });
+        let written = self
+            .saved_as(&meta)
+            .map_err(FileFailure::Save)
+            .and_then(|bytes| {
+                std::fs::write(&path, bytes).map_err(|error| FileFailure::Write { path, error })
+            });
         if let Err(error) = written {
             log::error!("{error}");
             self.file_error = Some(FileError::save(error));
@@ -618,7 +670,10 @@ impl Neuronify {
             return;
         };
         let opened = std::fs::read(&path)
-            .map_err(|error| format!("Could not read {}: {error}", path.display()))
+            .map_err(|error| FileFailure::Read {
+                path: path.clone(),
+                error,
+            })
             .and_then(|bytes| self.open_file(&file_stem(&path), &bytes, Opening::Import));
         match opened {
             Ok(()) => self.origin = Some(path),
@@ -670,7 +725,12 @@ impl Neuronify {
         }
     }
 
-    fn open_file(&mut self, file_name: &str, bytes: &[u8], opening: Opening) -> Result<(), String> {
+    fn open_file(
+        &mut self,
+        file_name: &str,
+        bytes: &[u8],
+        opening: Opening,
+    ) -> Result<(), FileFailure> {
         let saved = crate::serialization::load_from_bytes(bytes)?;
         let details = details(bytes, file_name);
         let autosave = match opening {
@@ -707,7 +767,7 @@ impl visula::Simulation for Neuronify {
 
         #[cfg(target_arch = "wasm32")]
         if let Some(loaded) = crate::web::take_loaded_file() {
-            let opened = loaded.and_then(|file| {
+            let opened = loaded.map_err(FileFailure::Browser).and_then(|file| {
                 let (opening, origin) = match file.source {
                     crate::web::Source::Picked => (Opening::Import, None),
                     crate::web::Source::Fetched { url } => (Opening::Copy, url),

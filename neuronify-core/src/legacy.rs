@@ -2,6 +2,8 @@ pub mod convert;
 #[cfg(test)]
 mod tests;
 
+use std::fmt;
+
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -76,9 +78,29 @@ pub fn sibling_file(name: &str) -> Option<&str> {
     bare.then_some(name)
 }
 
-pub fn parse_legacy_nfy(json_str: &str) -> Result<LegacySimulation, String> {
-    let root: Value =
-        serde_json::from_str(json_str).map_err(|e| format!("JSON parse error: {e}"))?;
+#[derive(Debug)]
+pub enum LegacyError {
+    Json(serde_json::Error),
+    NoNodes,
+    NoEdges,
+    EdgeWithoutFrom,
+    EdgeWithoutTo,
+}
+
+impl fmt::Display for LegacyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            LegacyError::Json(error) => write!(formatter, "JSON parse error: {error}"),
+            LegacyError::NoNodes => formatter.write_str("Missing 'nodes' array"),
+            LegacyError::NoEdges => formatter.write_str("Missing 'edges' array"),
+            LegacyError::EdgeWithoutFrom => formatter.write_str("Edge missing 'from'"),
+            LegacyError::EdgeWithoutTo => formatter.write_str("Edge missing 'to'"),
+        }
+    }
+}
+
+pub fn parse_legacy_nfy(json_str: &str) -> Result<LegacySimulation, LegacyError> {
+    let root: Value = serde_json::from_str(json_str).map_err(LegacyError::Json)?;
 
     let file_format_version = root
         .get("fileFormatVersion")
@@ -96,11 +118,11 @@ pub fn parse_legacy_nfy(json_str: &str) -> Result<LegacySimulation, String> {
     })
 }
 
-fn parse_nodes(root: &Value, is_v2: bool) -> Result<Vec<LegacyNode>, String> {
+fn parse_nodes(root: &Value, is_v2: bool) -> Result<Vec<LegacyNode>, LegacyError> {
     let nodes_array = root
         .get("nodes")
         .and_then(|v| v.as_array())
-        .ok_or("Missing 'nodes' array")?;
+        .ok_or(LegacyError::NoNodes)?;
     let mut result = Vec::new();
 
     for node_val in nodes_array {
@@ -196,22 +218,22 @@ fn parse_nodes(root: &Value, is_v2: bool) -> Result<Vec<LegacyNode>, String> {
     Ok(result)
 }
 
-fn parse_edges(root: &Value, is_v2: bool) -> Result<Vec<LegacyEdge>, String> {
+fn parse_edges(root: &Value, is_v2: bool) -> Result<Vec<LegacyEdge>, LegacyError> {
     let edges_array = root
         .get("edges")
         .and_then(|v| v.as_array())
-        .ok_or("Missing 'edges' array")?;
+        .ok_or(LegacyError::NoEdges)?;
     let mut result = Vec::new();
 
     for edge_val in edges_array {
         let from = edge_val
             .get("from")
             .and_then(|v| v.as_u64())
-            .ok_or("Edge missing 'from'")? as usize;
+            .ok_or(LegacyError::EdgeWithoutFrom)? as usize;
         let to = edge_val
             .get("to")
             .and_then(|v| v.as_u64())
-            .ok_or("Edge missing 'to'")? as usize;
+            .ok_or(LegacyError::EdgeWithoutTo)? as usize;
 
         let (filename, engine_val) = if is_v2 {
             let fname = edge_val

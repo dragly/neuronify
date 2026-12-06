@@ -65,7 +65,7 @@ macro_rules! schema {
                 while let Some(id) = seq.next_element()? {
                     if self.components.contains(&id) {
                         return Err($crate::serialization::column::reject(
-                            "a component appears twice",
+                            $crate::serialization::column::Rejection::ComponentTwice,
                         ));
                     }
                     match id {
@@ -120,10 +120,11 @@ macro_rules! schema {
             }
         }
 
-        pub fn deserialize(bytes: &[u8]) -> Result<::hecs::World, String> {
+        pub fn deserialize(
+            bytes: &[u8],
+        ) -> Result<::hecs::World, $crate::serialization::column::ColumnError> {
             let mut context = LoadContext { components: vec![] };
             $crate::serialization::column::deserialize(&mut context, bytes)
-                .map_err(|e| format!("Could not read save file: {e}"))
         }
     };
 }

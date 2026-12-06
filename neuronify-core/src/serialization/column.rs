@@ -13,16 +13,54 @@ pub trait Columns: DeserializeContext {
     fn components_with_data(&self) -> usize;
 }
 
-thread_local! {
-    static REJECTION: Cell<Option<&'static str>> = const { Cell::new(None) };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rejection {
+    ComponentTwice,
+    MoreEntitiesThanHeld,
+    TooManyComponents,
+    IncompleteArchetype,
+    IdTooLarge,
+    EntityTwice,
 }
 
-pub fn reject<E: de::Error>(reason: &'static str) -> E {
+impl fmt::Display for Rejection {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(match self {
+            Rejection::ComponentTwice => "a component appears twice",
+            Rejection::MoreEntitiesThanHeld => "it lists more entities than it holds",
+            Rejection::TooManyComponents => "an archetype has too many components",
+            Rejection::IncompleteArchetype => "an archetype is incomplete",
+            Rejection::IdTooLarge => "an entity id is too large",
+            Rejection::EntityTwice => "an entity appears twice",
+        })
+    }
+}
+
+#[derive(Debug)]
+pub enum ColumnError {
+    Rejected(Rejection),
+    Malformed(postcard::Error),
+}
+
+impl fmt::Display for ColumnError {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            ColumnError::Rejected(rejection) => rejection.fmt(formatter),
+            ColumnError::Malformed(error) => error.fmt(formatter),
+        }
+    }
+}
+
+thread_local! {
+    static REJECTION: Cell<Option<Rejection>> = const { Cell::new(None) };
+}
+
+pub fn reject<E: de::Error>(reason: Rejection) -> E {
     REJECTION.set(Some(reason));
     E::custom(reason)
 }
 
-pub fn deserialize<C: Columns>(context: &mut C, bytes: &[u8]) -> Result<World, String> {
+pub fn deserialize<C: Columns>(context: &mut C, bytes: &[u8]) -> Result<World, ColumnError> {
     REJECTION.set(None);
     let mut deserializer = postcard::Deserializer::from_bytes(bytes);
     let world = (&mut deserializer).deserialize_seq(WorldVisitor {
@@ -30,10 +68,9 @@ pub fn deserialize<C: Columns>(context: &mut C, bytes: &[u8]) -> Result<World, S
         room: bytes.len(),
         seen: HashSet::new(),
     });
-    world.map_err(|error| {
-        REJECTION
-            .take()
-            .map_or_else(|| error.to_string(), str::to_owned)
+    world.map_err(|error| match REJECTION.take() {
+        Some(rejection) => ColumnError::Rejected(rejection),
+        None => ColumnError::Malformed(error),
     })
 }
 
@@ -121,7 +158,7 @@ impl<'de, C: Columns> Visitor<'de> for Archetype<'_, C> {
         *self.room = self
             .room
             .checked_sub(entity_count as usize)
-            .ok_or_else(|| reject("it lists more entities than it holds"))?;
+            .ok_or_else(|| reject(Rejection::MoreEntitiesThanHeld))?;
         let ty = seq
             .next_element_seed(ComponentIds {
                 context: &mut *self.context,
@@ -185,7 +222,7 @@ impl<'de, C: Columns> DeserializeSeed<'de> for Components<'_, C> {
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<ColumnBatch, D::Error> {
         let parts = (self.component_count as usize)
             .checked_add(1)
-            .ok_or_else(|| reject("an archetype has too many components"))?;
+            .ok_or_else(|| reject(Rejection::TooManyComponents))?;
         deserializer.deserialize_tuple(parts, self)
     }
 }
@@ -212,13 +249,13 @@ impl<'de, C: Columns> Visitor<'de> for Components<'_, C> {
         *self.room = (self.entity_count as usize)
             .checked_mul(per_entity)
             .and_then(|needed| self.room.checked_sub(needed))
-            .ok_or_else(|| reject("it lists more entities than it holds"))?;
+            .ok_or_else(|| reject(Rejection::MoreEntitiesThanHeld))?;
         let mut batch = self.ty.into_batch(self.entity_count);
         self.context
             .deserialize_components(self.entity_count, seq, &mut batch)?;
         batch
             .build()
-            .map_err(|_| reject("an archetype is incomplete"))
+            .map_err(|_| reject(Rejection::IncompleteArchetype))
     }
 }
 
@@ -247,10 +284,10 @@ impl<'de> Visitor<'de> for Entities<'_> {
         self.out.reserve(self.count as usize);
         while let Some(entity) = seq.next_element::<Entity>()? {
             if entity.id() >= MAXIMUM_ENTITY_ID {
-                return Err(reject("an entity id is too large"));
+                return Err(reject(Rejection::IdTooLarge));
             }
             if !self.seen.insert(entity.id()) {
-                return Err(reject("an entity appears twice"));
+                return Err(reject(Rejection::EntityTwice));
             }
             self.out.push(entity);
         }

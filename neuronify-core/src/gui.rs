@@ -394,17 +394,17 @@ pub struct FileError {
 }
 
 impl FileError {
-    pub fn load(message: String) -> FileError {
+    pub fn load(error: impl std::fmt::Display) -> FileError {
         FileError {
             title: "Could not load file",
-            message,
+            message: error.to_string(),
         }
     }
 
-    pub fn save(message: String) -> FileError {
+    pub fn save(error: impl std::fmt::Display) -> FileError {
         FileError {
             title: "Could not save file",
-            message,
+            message: error.to_string(),
         }
     }
 }
