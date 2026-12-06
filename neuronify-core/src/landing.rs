@@ -22,7 +22,7 @@ use crate::gui::text_field::{show_keyboard_on_tap, Lines};
 use crate::library::{Library, SavedSimulation};
 use crate::links;
 use crate::rendering::Theme;
-use crate::serialization::Details;
+use crate::serialization::{Damage, Details, LoadError};
 use dialogs::Dialogs;
 use preview::Preview;
 
@@ -173,7 +173,7 @@ struct SavedCard {
 
 enum Unopenable {
     TooNew { app: String },
-    Damaged(String),
+    Damaged(Damage),
 }
 
 impl SavedCard {
@@ -181,12 +181,12 @@ impl SavedCard {
         let bytes = &simulation.bytes;
         let preview = match crate::serialization::load(bytes) {
             Ok(saved) => Ok(Preview::new(saved.world, saved.time)),
-            Err(_) if crate::serialization::is_too_new(bytes) => Err(Unopenable::TooNew {
+            Err(LoadError::TooNew) => Err(Unopenable::TooNew {
                 app: crate::serialization::meta(bytes)
                     .map(|meta| meta.app)
                     .unwrap_or_default(),
             }),
-            Err(error) => Err(Unopenable::Damaged(error)),
+            Err(LoadError::Damaged(damage)) => Err(Unopenable::Damaged(damage)),
         };
         SavedCard {
             id: simulation.id.clone(),
@@ -515,7 +515,7 @@ impl LandingScreen {
             Card::Saved(index) => {
                 let card = &self.saved[index];
                 let (description, description_rows) = match &card.preview {
-                    Err(Unopenable::Damaged(error)) => (error.clone(), 1),
+                    Err(Unopenable::Damaged(damage)) => (damage.to_string(), 1),
                     Ok(_) | Err(Unopenable::TooNew { .. })
                         if !card.details.description.is_empty() =>
                     {

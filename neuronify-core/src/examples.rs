@@ -1,5 +1,7 @@
 use hecs::World;
 
+use crate::serialization::LoadError;
+
 pub enum Contents {
     Saved {
         file: &'static str,
@@ -29,7 +31,7 @@ impl Example {
         }
     }
 
-    pub fn spawn(&self) -> Result<World, String> {
+    pub fn spawn(&self) -> Result<World, LoadError> {
         match self.contents {
             Contents::Saved { bytes, .. } => Ok(crate::serialization::load(bytes)?.world),
         }

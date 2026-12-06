@@ -68,8 +68,34 @@ pub enum Source {
     Fetched { url: Option<String> },
 }
 
+pub enum ReadError {
+    Fetch { url: String, reason: String },
+    Read { name: String, reason: String },
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            ReadError::Fetch { url, reason } => {
+                write!(formatter, "Could not fetch {url}: {reason}")
+            }
+            ReadError::Read { name, reason } => {
+                write!(formatter, "Could not read {name}: {reason}")
+            }
+        }
+    }
+}
+
+fn reason(error: &JsValue) -> String {
+    error
+        .dyn_ref::<js_sys::Error>()
+        .map(|error| String::from(error.message()))
+        .or_else(|| error.as_string())
+        .unwrap_or_else(|| format!("{error:?}"))
+}
+
 thread_local! {
-    static LOADED: RefCell<Option<Result<LoadedFile, String>>> = const { RefCell::new(None) };
+    static LOADED: RefCell<Option<Result<LoadedFile, ReadError>>> = const { RefCell::new(None) };
     static FETCHING: Cell<bool> = const { Cell::new(false) };
     static MISSING_LINK: Cell<bool> = const { Cell::new(false) };
     static LOADING_SCREEN_SHOWN: Cell<bool> = const { Cell::new(true) };
@@ -100,14 +126,9 @@ pub fn fetch_requested_file() -> bool {
                     url: absolute(&url),
                 },
             })
-            .map_err(|e| {
-                // fetch rejects with a TypeError, while fetch_bytes rejects with a string
-                let reason = e
-                    .dyn_ref::<js_sys::Error>()
-                    .map(|error| String::from(error.message()))
-                    .or_else(|| e.as_string())
-                    .unwrap_or_else(|| format!("{e:?}"));
-                format!("Could not fetch {url}: {reason}")
+            .map_err(|error| ReadError::Fetch {
+                url: url.clone(),
+                reason: reason(&error),
             });
         LOADED.with(|loaded| *loaded.borrow_mut() = Some(result));
         FETCHING.set(false);
@@ -116,7 +137,7 @@ pub fn fetch_requested_file() -> bool {
 }
 
 /// Returns a fetched or picked file once, after it has been read.
-pub fn take_loaded_file() -> Option<Result<LoadedFile, String>> {
+pub fn take_loaded_file() -> Option<Result<LoadedFile, ReadError>> {
     LOADED.with(|loaded| loaded.borrow_mut().take())
 }
 
@@ -183,7 +204,10 @@ pub fn pick_file() -> Result<(), JsValue> {
                     bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
                     source: Source::Picked,
                 })
-                .map_err(|error| format!("Could not read {}: {error:?}", file.name()));
+                .map_err(|error| ReadError::Read {
+                    name: file.name(),
+                    reason: reason(&error),
+                });
             LOADED.with(|loaded| *loaded.borrow_mut() = Some(result));
         });
     });
