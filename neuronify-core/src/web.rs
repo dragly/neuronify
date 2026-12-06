@@ -86,7 +86,7 @@ impl std::fmt::Display for ReadError {
     }
 }
 
-fn reason(error: &JsValue) -> String {
+pub fn reason(error: &JsValue) -> String {
     error
         .dyn_ref::<js_sys::Error>()
         .map(|error| String::from(error.message()))
@@ -107,6 +107,7 @@ thread_local! {
     static KEYBOARD: RefCell<Option<Keyboard>> = const { RefCell::new(None) };
     static COVERED_BY_KEYBOARD: Cell<f32> = const { Cell::new(0.0) };
     static SHARING: Cell<bool> = const { Cell::new(false) };
+    static SHARE_FAILURE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
 }
 
 /// Starts fetching the file named by the `file` query parameter.
@@ -269,6 +270,7 @@ pub fn share(bytes: &[u8], name: &str) -> Result<(), JsValue> {
                 .is_some_and(|error| error.name() == "AbortError");
             if !cancelled {
                 log::error!("Could not share: {error:?}");
+                SHARE_FAILURE.with(|failure| *failure.borrow_mut() = Some(error));
             }
         }
     });
@@ -277,6 +279,10 @@ pub fn share(bytes: &[u8], name: &str) -> Result<(), JsValue> {
 
 pub fn sharing() -> bool {
     SHARING.get()
+}
+
+pub fn take_share_failure() -> Option<JsValue> {
+    SHARE_FAILURE.with(|failure| failure.borrow_mut().take())
 }
 
 pub fn open_on_pointer_up(response: &egui::Response, url: &str) {

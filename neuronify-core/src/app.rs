@@ -585,6 +585,7 @@ impl Neuronify {
             Ok(bytes) => {
                 if let Err(error) = crate::web::download(&bytes, SAVED_NAME) {
                     log::error!("Could not save: {error:?}");
+                    self.file_error = Some(FileError::save(crate::web::reason(&error)));
                 }
             }
             Err(error) => self.file_error = Some(FileError::save(error)),
@@ -602,6 +603,7 @@ impl Neuronify {
             Ok(bytes) => {
                 if let Err(error) = crate::web::share(&bytes, SAVED_NAME) {
                     log::error!("Could not share: {error:?}");
+                    self.file_error = Some(FileError::save(crate::web::reason(&error)));
                 }
             }
             Err(error) => self.file_error = Some(FileError::save(error)),
@@ -728,6 +730,7 @@ impl Neuronify {
     fn open(&mut self) {
         if let Err(error) = crate::web::pick_file() {
             log::error!("Could not open: {error:?}");
+            self.file_error = Some(FileError::load(crate::web::reason(&error)));
         }
     }
 
@@ -786,6 +789,10 @@ impl visula::Simulation for Neuronify {
                 log::error!("{error}");
                 self.file_error = Some(FileError::load(error));
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(error) = crate::web::take_share_failure() {
+            self.file_error = Some(FileError::save(crate::web::reason(&error)));
         }
         #[cfg(target_arch = "wasm32")]
         if crate::web::take_missing_link() {
