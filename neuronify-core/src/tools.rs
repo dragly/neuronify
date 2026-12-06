@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::components::{Nanoamperes, Seconds, Setting};
 use crate::constants::STIMULATION_CURRENT;
 use crate::elements::Element;
-use crate::input::DWELL;
+use crate::input::{FirstFinger, DWELL};
 use crate::measurement::Meter;
 use crate::note;
 use crate::stimuli::Stimulus;
@@ -114,11 +114,41 @@ impl Tool {
         }
     }
 
+    pub fn adds(self) -> bool {
+        match self {
+            Tool::Place(_)
+            | Tool::Meter(_)
+            | Tool::StaticConnection
+            | Tool::Axon
+            | Tool::MyelinatedAxon
+            | Tool::Dendrite => true,
+            Tool::View | Tool::Edit | Tool::Erase | Tool::Stimulate => false,
+        }
+    }
+
     pub fn connects(self) -> bool {
         match self {
             Tool::StaticConnection | Tool::Axon | Tool::MyelinatedAxon => true,
             Tool::Place(element) => element.is_neuron() || element.is_stimulus(),
-            _ => false,
+            Tool::View
+            | Tool::Edit
+            | Tool::Meter(_)
+            | Tool::Dendrite
+            | Tool::Erase
+            | Tool::Stimulate => false,
+        }
+    }
+
+    pub fn first_finger(self) -> FirstFinger {
+        match self {
+            Tool::View | Tool::Edit | Tool::Stimulate => FirstFinger::Press,
+            Tool::Place(_)
+            | Tool::Meter(_)
+            | Tool::StaticConnection
+            | Tool::Axon
+            | Tool::MyelinatedAxon
+            | Tool::Dendrite
+            | Tool::Erase => FirstFinger::Wait,
         }
     }
 }

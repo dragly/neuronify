@@ -131,12 +131,18 @@ impl Editor {
 
     pub fn connection_being_drawn(&self, world: &World) -> Option<(Vec3, Vec3)> {
         let connection = self.connection_tool.as_ref()?;
-        let drawn = match self.tool {
-            _ if self.pulling => true,
-            Tool::StaticConnection => true,
-            Tool::Place(_) => !self.grows_axon(world, connection.from),
-            tool => tool.meter().is_some(),
-        };
+        let drawn = self.pulling
+            || match self.tool {
+                Tool::StaticConnection | Tool::Meter(_) => true,
+                Tool::Place(_) => !self.grows_axon(world, connection.from),
+                Tool::View
+                | Tool::Edit
+                | Tool::Axon
+                | Tool::MyelinatedAxon
+                | Tool::Dendrite
+                | Tool::Erase
+                | Tool::Stimulate => false,
+            };
         let end = self
             .ending
             .and_then(|ending| world.get::<&Position>(ending).ok())
@@ -163,7 +169,13 @@ impl Editor {
         let grows = match self.tool {
             Tool::Axon | Tool::MyelinatedAxon => true,
             Tool::Place(_) => self.grows_axon(world, connection.from),
-            _ => false,
+            Tool::View
+            | Tool::Edit
+            | Tool::Meter(_)
+            | Tool::StaticConnection
+            | Tool::Dendrite
+            | Tool::Erase
+            | Tool::Stimulate => false,
         };
         let waits = self.soma_ahead.is_some();
         (grows && !waits).then_some((connection.from, connection.start, connection.end))
@@ -334,8 +346,16 @@ impl Editor {
             self.offer = None;
             return None;
         }
-        if !matches!(self.tool, Tool::Place(_)) && self.tool.meter().is_none() {
-            return None;
+        match self.tool {
+            Tool::Place(_) | Tool::Meter(_) => {}
+            Tool::View
+            | Tool::Edit
+            | Tool::StaticConnection
+            | Tool::Axon
+            | Tool::MyelinatedAxon
+            | Tool::Dendrite
+            | Tool::Erase
+            | Tool::Stimulate => return None,
         }
         let (from, center) = self.offered_source(world)?;
         let (start, onward) = way_out(world, from, center);

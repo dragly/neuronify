@@ -754,7 +754,7 @@ impl Rail {
                                     Some(ToolGroup::Stimuli) => {
                                         hint(ui, chrome, STIMULUS_HINT, 0.0)
                                     }
-                                    _ => {}
+                                    Some(ToolGroup::Connections | ToolGroup::Meters) | None => {}
                                 }
                                 for row in tools.chunks(TILES_PER_ROW) {
                                     ui.horizontal(|ui| {
@@ -1017,7 +1017,7 @@ fn add_heading(ui: &mut Ui, chrome: &Chrome) -> Response {
 }
 
 fn add_button(ui: &mut Ui, chrome: &Chrome, theme: Theme, editor: &Editor, open: bool) -> Response {
-    let placing = ![Tool::View, Tool::Edit, Tool::Stimulate, Tool::Erase].contains(&editor.tool);
+    let placing = editor.tool.adds();
     item(
         ui,
         chrome,

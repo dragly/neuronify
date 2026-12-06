@@ -486,22 +486,6 @@ pub(crate) fn sine_wave() -> impl Iterator<Item = (f32, f32)> {
     })
 }
 
-pub fn paint_tool(
-    painter: &Painter,
-    tool: Tool,
-    rect: Rect,
-    theme: Theme,
-    color: Color32,
-    morphology: Morphology,
-) {
-    match tool {
-        Tool::Place(element) if morphology == Morphology::Compartmental && element.is_neuron() => {
-            paint_compartmental(painter, element, rect, theme, color)
-        }
-        _ => paint_glyph(painter, tool, rect, theme, color),
-    }
-}
-
 fn paint_compartmental(
     painter: &Painter,
     element: Element,
@@ -535,7 +519,14 @@ fn paint_compartmental(
         beads(painter, &points, scale, linear(dendrite));
     }
     let glyph = Rect::from_center_size(at(soma), Vec2::splat(GLYPH_GRID * SOMA_SHARE * scale));
-    paint_glyph(painter, Tool::Place(element), glyph, theme, color);
+    paint_tool(
+        painter,
+        Tool::Place(element),
+        glyph,
+        theme,
+        color,
+        Morphology::Point,
+    );
 }
 
 pub struct Glyph<'a> {
@@ -565,18 +556,14 @@ impl Glyph<'_> {
     }
 }
 
-fn paint_glyph(painter: &Painter, tool: Tool, rect: Rect, theme: Theme, color: Color32) {
-    let icon = match tool {
-        Tool::View => Some(Icon::Eye),
-        Tool::Edit => Some(Icon::Pencil),
-        Tool::Stimulate => Some(Icon::Stimulate),
-        Tool::Erase => Some(Icon::Erase),
-        _ => None,
-    };
-    if let Some(icon) = icon {
-        paint_icon(painter, icon, rect, color);
-        return;
-    }
+pub fn paint_tool(
+    painter: &Painter,
+    tool: Tool,
+    rect: Rect,
+    theme: Theme,
+    color: Color32,
+    morphology: Morphology,
+) {
     let chrome = Chrome::of(theme);
     let palette = theme.palette();
     let excitatory = linear(palette.excitatory);
@@ -585,6 +572,13 @@ fn paint_glyph(painter: &Painter, tool: Tool, rect: Rect, theme: Theme, color: C
     let at = |x: f32, y: f32| origin + vec2(x, y) * scale;
     let stroke = |width: f32, color: Color32| Stroke::new(width * scale, color);
     match tool {
+        Tool::Place(element) if morphology == Morphology::Compartmental && element.is_neuron() => {
+            paint_compartmental(painter, element, rect, theme, color)
+        }
+        Tool::View => paint_icon(painter, Icon::Eye, rect, color),
+        Tool::Edit => paint_icon(painter, Icon::Pencil, rect, color),
+        Tool::Stimulate => paint_icon(painter, Icon::Stimulate, rect, color),
+        Tool::Erase => paint_icon(painter, Icon::Erase, rect, color),
         Tool::Place(Element::ExcitatoryNeuron) => {
             sphere(painter, at(16.0, 16.0), 10.0 * scale, excitatory)
         }
@@ -688,6 +682,5 @@ fn paint_glyph(painter: &Painter, tool: Tool, rect: Rect, theme: Theme, color: C
             scale,
             origin,
         }),
-        Tool::View | Tool::Edit | Tool::Stimulate | Tool::Erase => {}
     }
 }
