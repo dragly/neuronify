@@ -32,28 +32,30 @@ impl Piece {
 }
 
 pub enum Shape {
-    Pieces(Vec<Piece>),
+    Pieces { center: Vec3, pieces: Vec<Piece> },
     Rectangle([Vec3; 2]),
 }
 
 impl Shape {
     pub fn center(&self) -> Vec3 {
         match self {
-            Shape::Pieces(pieces) => pieces[0].position,
+            Shape::Pieces { center, .. } => *center,
             Shape::Rectangle([min, max]) => min.lerp(*max, 0.5),
         }
     }
 
     pub fn size(&self) -> f32 {
         match self {
-            Shape::Pieces(_) => self.thickness(),
+            Shape::Pieces { .. } => self.thickness(),
             Shape::Rectangle([min, max]) => 0.5 * min.distance(*max),
         }
     }
 
     pub fn thickness(&self) -> f32 {
         match self {
-            Shape::Pieces(pieces) => pieces.iter().map(|piece| piece.radius).fold(0.0, f32::max),
+            Shape::Pieces { pieces, .. } => {
+                pieces.iter().map(|piece| piece.radius).fold(0.0, f32::max)
+            }
             Shape::Rectangle(_) => f32::INFINITY,
         }
     }
@@ -80,7 +82,7 @@ impl Shape {
 
     fn gap(&self, point: Vec3) -> f32 {
         match self {
-            Shape::Pieces(pieces) => pieces
+            Shape::Pieces { pieces, .. } => pieces
                 .iter()
                 .map(|piece| piece.gap(point))
                 .fold(f32::INFINITY, f32::min),
@@ -95,7 +97,7 @@ impl Shape {
 
     fn extent(&self) -> f32 {
         match self {
-            Shape::Pieces(pieces) => pieces
+            Shape::Pieces { pieces, .. } => pieces
                 .iter()
                 .map(|piece| piece.end.distance(piece.start) + piece.radius)
                 .fold(0.0, f32::max),
@@ -190,7 +192,8 @@ impl Targets {
             .filter(|piece| piece.entity == entity)
             .copied()
             .collect();
-        (!pieces.is_empty()).then_some(Shape::Pieces(pieces))
+        let center = pieces.first()?.position;
+        Some(Shape::Pieces { center, pieces })
     }
 
     pub fn at(&self, position: Vec3) -> Option<(Entity, Vec3)> {
