@@ -530,7 +530,7 @@ and on each redraw it calls `update`, renders, and calls `gui` last.
 `update` does this, in order:
 
 1. ticks the clocks,
-2. on the web, opens a file the browser loaded,
+2. on the web, opens a file the browser loaded and shows a share that failed,
 3. polls the library and autosaves edits that are due,
 4. clears the selection after a tap on the background, once a double tap is ruled out,
 5. delivers a touch press held back for a possible second finger,
