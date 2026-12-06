@@ -485,7 +485,7 @@ impl Tree {
         for soma in &self.somas {
             if let Some((low, high)) = soma.spiking.bounds {
                 let voltage = &mut self.voltage[soma.point];
-                *voltage = voltage.max(low.min(high)).min(high.max(low));
+                *voltage = voltage.max(low).min(high);
             }
         }
         for detector in &mut self.detectors {
