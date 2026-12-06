@@ -8,7 +8,7 @@ use super::{back, text_button, Colors, PAGE_MARGIN};
 use crate::app_icon;
 use crate::links;
 use crate::rendering::Theme;
-use crate::third_party::{self, ThirdParty};
+use crate::third_party::{self, LicenseError, ThirdParty};
 
 const MAX_WIDTH: f32 = 720.0;
 const ICON_SIZE: f32 = 64.0;
@@ -77,7 +77,7 @@ pub struct AboutScreen {
 
 enum ThirdPartyLicenses {
     Hidden,
-    Failed(String),
+    Failed(LicenseError),
     Shown {
         third_party: ThirdParty,
         opened: Option<usize>,
@@ -220,7 +220,7 @@ impl AboutScreen {
             }
             ThirdPartyLicenses::Failed(error) => {
                 ui.add_space(PARAGRAPH_GAP);
-                paragraph(ui, colors, error);
+                paragraph(ui, colors, &error.to_string());
             }
             ThirdPartyLicenses::Hidden => {}
         }
