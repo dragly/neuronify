@@ -23,6 +23,15 @@ const BACKUP: &str = "neuronify-unsaved-";
 
 type Loaded = Rc<RefCell<Option<Vec<SavedSimulation>>>>;
 
+#[derive(Debug)]
+pub enum StoreError {}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, _: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match *self {}
+    }
+}
+
 pub struct Store {
     database: Rc<RefCell<Option<IdbDatabase>>>,
     loaded: Loaded,
@@ -59,7 +68,7 @@ impl Store {
         self.loaded.borrow_mut().take()
     }
 
-    pub fn write(&self, simulation: &SavedSimulation) -> Result<(), String> {
+    pub fn write(&self, simulation: &SavedSimulation) -> Result<(), StoreError> {
         self.ask_to_persist();
         let record = record(simulation);
         let (id, modified) = (simulation.id.clone(), simulation.modified);
@@ -73,7 +82,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn rename(&self, _old_name: &str, simulation: &SavedSimulation) -> Result<(), String> {
+    pub fn rename(&self, _old_name: &str, simulation: &SavedSimulation) -> Result<(), StoreError> {
         self.write(simulation)
     }
 

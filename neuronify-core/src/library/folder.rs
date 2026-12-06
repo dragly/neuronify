@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -8,6 +9,35 @@ use crate::serialization::Details;
 
 const EXTENSION: &str = ".neuronify";
 const ESCAPED: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*', '%'];
+
+#[derive(Debug)]
+pub enum StoreError {
+    Write {
+        path: PathBuf,
+        error: std::io::Error,
+    },
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+        error: std::io::Error,
+    },
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            StoreError::Write { path, error } => {
+                write!(formatter, "Could not write {}: {error}", path.display())
+            }
+            StoreError::Rename { from, to, error } => write!(
+                formatter,
+                "Could not rename {} to {}: {error}",
+                from.display(),
+                to.display()
+            ),
+        }
+    }
+}
 
 pub struct Store {
     directory: PathBuf,
@@ -67,19 +97,26 @@ impl Store {
             .collect()
     }
 
-    pub fn write(&mut self, simulation: &SavedSimulation) -> Result<(), String> {
+    pub fn write(&mut self, simulation: &SavedSimulation) -> Result<(), StoreError> {
         let path = match self.files.get(&simulation.id) {
             Some(path) => path.clone(),
             None => self.free_path(&simulation.details.name, &simulation.id),
         };
         std::fs::create_dir_all(&self.directory)
             .and_then(|()| std::fs::write(&path, &simulation.bytes))
-            .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+            .map_err(|error| StoreError::Write {
+                path: path.clone(),
+                error,
+            })?;
         self.files.insert(simulation.id.clone(), path);
         Ok(())
     }
 
-    pub fn rename(&mut self, old_name: &str, simulation: &SavedSimulation) -> Result<(), String> {
+    pub fn rename(
+        &mut self,
+        old_name: &str,
+        simulation: &SavedSimulation,
+    ) -> Result<(), StoreError> {
         let from = match self.files.get(&simulation.id) {
             Some(path) => path.clone(),
             None => self.path(old_name),
@@ -90,16 +127,14 @@ impl Store {
         } else {
             self.free_path(&simulation.details.name, &simulation.id)
         };
-        std::fs::rename(&from, &to).map_err(|error| {
-            format!(
-                "Could not rename {} to {}: {error}",
-                from.display(),
-                to.display()
-            )
+        std::fs::rename(&from, &to).map_err(|error| StoreError::Rename {
+            from,
+            to: to.clone(),
+            error,
         })?;
         self.files.insert(simulation.id.clone(), to.clone());
         std::fs::write(&to, &simulation.bytes)
-            .map_err(|error| format!("Could not write {}: {error}", to.display()))
+            .map_err(|error| StoreError::Write { path: to, error })
     }
 
     pub fn delete(&mut self, simulation: &SavedSimulation) {
@@ -285,7 +320,7 @@ mod tests {
         assert_eq!(library.get(&id).unwrap().details.name, "Leaky");
         assert!(library
             .take_problem()
-            .is_some_and(|problem| problem.contains("rename")));
+            .is_some_and(|problem| problem.to_string().contains("rename")));
     }
 
     #[test]
@@ -298,7 +333,7 @@ mod tests {
 
         assert!(library
             .take_problem()
-            .is_some_and(|problem| problem.contains("write")));
+            .is_some_and(|problem| problem.to_string().contains("write")));
     }
 
     #[test]
