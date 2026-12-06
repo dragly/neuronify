@@ -110,13 +110,14 @@ impl<'de, C: Columns> Visitor<'de> for WorldVisitor<'_, C> {
         let mut world = World::new();
         let mut fillers = Vec::new();
         for (id, handle) in by_id.into_iter().enumerate() {
-            let handle = handle.or_else(|| {
-                let filler = Entity::from_bits(1 << 32 | id as u64)?;
-                fillers.push(filler);
-                Some(filler)
-            });
-            if let Some(handle) = handle {
-                world.spawn_at(handle, ());
+            match handle {
+                Some(handle) => world.spawn_at(handle, ()),
+                None => {
+                    if let Some(filler) = Entity::from_bits(1 << 32 | id as u64) {
+                        world.spawn_at(filler, ());
+                        fillers.push(filler);
+                    }
+                }
             }
         }
         for (handles, batch) in archetypes {
