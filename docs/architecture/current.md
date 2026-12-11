@@ -268,7 +268,8 @@ and a Neuronify 1 tutorial's next link opens the file beside it.
 
 ### Saving
 
-Both ways go through `Engine::store` and `serialization::save(world, time, speed, meta)`:
+Both ways go through `Engine::store` and `serialization::save(world, time, speed, meta)`,
+or `save_copy` for a copy of an example:
 
 ```mermaid
 flowchart TB
@@ -320,6 +321,8 @@ and `serialization/current.rs` lists what it keeps:
 The meta part comes first and holds the name, the description
 and the version of the Neuronify that wrote the file,
 so a Neuronify that cannot read the world can still show them.
+A copy of an example also holds an example part with the example's file name,
+which `Autosave` keeps when the copy is reopened from the library or a file.
 The world part holds what files before the container held after their version:
 
 | Bytes | Content |

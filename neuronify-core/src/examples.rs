@@ -45,6 +45,10 @@ pub fn find(file: &str) -> Option<&'static Example> {
         .find(|example| example.file() == file)
 }
 
+pub fn copied_in(bytes: &[u8]) -> Option<&'static Example> {
+    find(&crate::serialization::example(bytes)?)
+}
+
 pub struct ExampleCategory {
     pub name: &'static str,
     pub examples: &'static [Example],
