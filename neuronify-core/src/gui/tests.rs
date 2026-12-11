@@ -553,6 +553,19 @@ fn the_menu_picks_rings_and_which_way_they_point() {
 }
 
 #[test]
+fn the_menu_reaches_down_to_the_margin_before_it_scrolls() {
+    let screen = vec2(SCREEN.x, 700.0);
+    let mut harness = Harness::sized(screen, true, World::new(), None);
+    harness.click_text("Menu");
+    let menu = harness
+        .context
+        .memory(|memory| memory.area_rect(Id::new("menu")))
+        .unwrap();
+    assert!(menu.bottom() <= screen.y - MARGIN);
+    assert!(menu.bottom() > screen.y - MARGIN - MENU_ROW_HEIGHT);
+}
+
+#[test]
 fn the_menu_switches_the_theme() {
     let mut harness = Harness::new(true);
     harness.click_text("Menu");
