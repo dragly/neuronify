@@ -444,7 +444,7 @@ flowchart TB
 | Layer | Modules |
 | --- | --- |
 | Shell | `app` (owns the `World`, `Engine`, time, speed, library and autosave), `web`, `frame_clock`, `audio`, `window` |
-| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `app_icon`, `third_party`, `links` |
+| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `report` (with `changes`), `app_icon`, `third_party`, `links` |
 | Editing | `editor` (with `targets`, `attach`, `drag` and `history`), `tools`, `tips`, `elements`, `dendrites` |
 | Simulation | `simulation` (`engine`, `model`, `mammal`, `stimulation`, `firing_rate`, `spatial`) |
 | Rendering | `rendering` (`World` to `Scene`, drawn by `SceneRenderer`) |
@@ -523,6 +523,7 @@ A new component may have to go in several places:
 - An arm in `copy_edited` in `editor/history.rs`, which matches every saved component:
   copied if an edit can change it, so undo brings it back,
   and in `keep_simulated` too if the simulation also changes it.
+  `report::changes` uses the same two to tell what a copy of an example changed.
 - `Fingerprint::of`, if the engine builds from it, or the network won't rebuild.
 - A new save version and its arm in `serialization/current.rs`, if files should keep it.
 
