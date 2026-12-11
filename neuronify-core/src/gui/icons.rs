@@ -59,6 +59,7 @@ pub enum Icon {
     Info,
     Heart,
     Reverse,
+    Feedback,
 }
 
 pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
@@ -123,6 +124,19 @@ pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
                     stroke,
                 ));
             }
+        }
+        Icon::Feedback => {
+            outline(&[
+                vec2(4.0, 5.0),
+                vec2(20.0, 5.0),
+                vec2(20.0, 16.0),
+                vec2(10.5, 16.0),
+                vec2(6.5, 20.0),
+                vec2(6.5, 16.0),
+                vec2(4.0, 16.0),
+            ]);
+            painter.line_segment([at(vec2(8.0, 9.0)), at(vec2(16.0, 9.0))], stroke);
+            painter.line_segment([at(vec2(8.0, 12.5)), at(vec2(13.5, 12.5))], stroke);
         }
         Icon::Info => {
             painter.circle_stroke(at(vec2(12.0, 12.0)), 8.5 * scale, stroke);

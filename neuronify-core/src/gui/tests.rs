@@ -592,6 +592,15 @@ fn the_menu_opens_about() {
 }
 
 #[test]
+fn the_menu_opens_feedback() {
+    let mut harness = Harness::new(false);
+    harness.click_text("Menu");
+    harness.click_text("Send feedback…");
+    assert_eq!(harness.choice, Some(MenuChoice::Feedback));
+    assert!(!harness.shows("Send feedback…"));
+}
+
+#[test]
 fn the_menu_opens_the_support_page() {
     let mut harness = Harness::new(false);
     harness.click_text("Menu");

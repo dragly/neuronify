@@ -444,7 +444,7 @@ flowchart TB
 | Layer | Modules |
 | --- | --- |
 | Shell | `app` (owns the `World`, `Engine`, time, speed, library and autosave), `web`, `frame_clock`, `audio`, `window` |
-| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `report` (with `changes`), `app_icon`, `third_party`, `links` |
+| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `report` (with `changes` and `dialog`), `app_icon`, `third_party`, `links` |
 | Editing | `editor` (with `targets`, `attach`, `drag` and `history`), `tools`, `tips`, `elements`, `dendrites` |
 | Simulation | `simulation` (`engine`, `model`, `mammal`, `stimulation`, `firing_rate`, `spatial`) |
 | Rendering | `rendering` (`World` to `Scene`, drawn by `SceneRenderer`) |
@@ -560,6 +560,13 @@ such as a grab, a neuron placed or an ending attached.
 
 `LandingScreen::show` and `Gui::show` return what was picked for `app` to carry out,
 so a choice shows from the next frame.
+
+Send feedback… in the menu opens `ReportDialog` over the circuit.
+For a copy of an example, `report::changes` compares the `World` with the example's file,
+and `Report` turns that, the build and a comment into the text that Copy puts on the clipboard
+and Open issue puts in a new GitHub issue.
+`links` copies and opens links on a click, and on the web at the pointer's release,
+since Safari allows both only while the browser handles the event.
 
 ### Tests
 

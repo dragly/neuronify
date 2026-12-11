@@ -25,7 +25,7 @@ use super::icons::{paint_icon, paint_tool, Icon};
 use super::sheet::{self, Sheet, HANDLE_HEIGHT};
 use super::style::{Chrome, MARGIN};
 use super::text_field::{covered_by_keyboard, text_field, Lines};
-use super::widgets::{heading, segmented, segmented_width, text_width, ROW_RADIUS};
+use super::widgets::{close_button, heading, segmented, segmented_width, text_width, ROW_RADIUS};
 
 pub const INSPECTOR_WIDTH: f32 = 296.0;
 pub const DELETE: &str = "inspector_delete";
@@ -357,23 +357,9 @@ fn header(ui: &mut Ui, chrome: &Chrome, theme: Theme, tool: Tool, name: &str) ->
         pos2(row.right() - HEADER_BUTTON, row.top()),
         Vec2::splat(HEADER_BUTTON),
     );
-    let response = ui.interact(close, Id::new(CLOSE), Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(close, ROW_RADIUS, chrome.raised);
-    }
-    paint_icon(
-        ui.painter(),
-        Icon::Close,
-        Rect::from_center_size(close.center(), Vec2::splat(HEADER_ICON)),
-        if response.hovered() {
-            chrome.text
-        } else {
-            chrome.subtext
-        },
-    );
+    let response = close_button(ui, chrome, close, Id::new(CLOSE));
     ui.add_space(10.0);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
-    response.on_hover_text("Close")
+    response
 }
 
 fn delete_button(ui: &mut Ui, chrome: &Chrome) -> Response {
