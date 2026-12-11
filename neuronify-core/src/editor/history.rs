@@ -25,7 +25,7 @@ enum State {
 
 type Change = Vec<(Entity, State)>;
 
-fn copy_edited(entity: EntityRef) -> EntityBuilder {
+pub fn copy_edited(entity: EntityRef) -> EntityBuilder {
     let mut edited = EntityBuilder::new();
     for id in ComponentId::ALL {
         let copy: fn(EntityRef, &mut EntityBuilder) = match id {
@@ -104,7 +104,7 @@ fn put_back(world: &mut World, entity: Entity, mut edited: EntityBuilder) {
     let _ = world.insert(entity, edited.build());
 }
 
-fn keep_simulated(now: EntityRef, edited: &mut EntityBuilder) {
+pub fn keep_simulated(now: EntityRef, edited: &mut EntityBuilder) {
     if let (Some(now), Some(set)) = (
         now.get::<&AdaptationCurrent>(),
         edited.get_mut::<&mut AdaptationCurrent>(),

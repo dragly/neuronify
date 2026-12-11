@@ -40,6 +40,7 @@ mod targets;
 mod tests;
 
 pub use attach::{Bead, GLIDE_DURATION};
+pub use history::{copy_edited, keep_simulated};
 pub use targets::{Shape, Targets};
 
 const CONNECTION_REACH: f32 = 2.0 * NODE_RADIUS;

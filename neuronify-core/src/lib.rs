@@ -20,6 +20,7 @@ pub mod links;
 pub mod measurement;
 pub mod note;
 pub mod rendering;
+pub mod report;
 pub mod serialization;
 pub mod settings;
 pub mod simulation;
