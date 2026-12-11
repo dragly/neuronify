@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 use chrono::{DateTime, Utc};
 
 use crate::components::Seconds;
+use crate::examples::{self, Example};
 use crate::serialization::{self, Details, Meta, LONGEST_DESCRIPTION};
 
 #[cfg(target_arch = "wasm32")]
@@ -269,28 +270,46 @@ fn new_id() -> String {
 pub struct Autosave {
     id: String,
     details: Details,
+    example: Option<&'static Example>,
     last_edit: Option<Seconds>,
 }
 
 impl Autosave {
-    pub fn copy_of(details: Details) -> Autosave {
+    pub fn copy_of(details: Details, example: Option<&'static Example>) -> Autosave {
         Autosave {
             id: new_id(),
             details,
+            example,
             last_edit: None,
         }
     }
 
+    pub fn copy_of_example(example: &'static Example) -> Autosave {
+        let details = Details {
+            name: example.name.to_owned(),
+            description: example.description.to_owned(),
+        };
+        Autosave::copy_of(details, Some(example))
+    }
+
     pub fn saved(library: &Library, id: String) -> Autosave {
-        let details = match library.get(&id) {
-            Some(simulation) => simulation.details.clone(),
-            None => Details::named(UNTITLED),
+        let (details, example) = match library.get(&id) {
+            Some(simulation) => (
+                simulation.details.clone(),
+                examples::copied_in(&simulation.bytes),
+            ),
+            None => (Details::named(UNTITLED), None),
         };
         Autosave {
             id,
             details,
+            example,
             last_edit: None,
         }
+    }
+
+    pub fn example(&self) -> Option<&'static Example> {
+        self.example
     }
 
     pub fn meta(&self, library: &Library, app: &str) -> Meta {
@@ -421,7 +440,7 @@ mod tests {
     #[test]
     fn a_copy_is_saved_on_its_first_edit_and_updated_after_that() {
         let mut library = Library::default();
-        let mut autosave = Autosave::copy_of(Details::named("Leaky"));
+        let mut autosave = Autosave::copy_of(Details::named("Leaky"), None);
         assert!(!autosave.is_due(Seconds(10.0)));
 
         autosave.edited(Seconds(1.0));
@@ -441,7 +460,7 @@ mod tests {
     #[test]
     fn a_copy_is_in_the_library_only_once_it_has_been_saved() {
         let mut library = Library::default();
-        let mut copy = Autosave::copy_of(Details::named("Leaky"));
+        let mut copy = Autosave::copy_of(Details::named("Leaky"), None);
         assert!(!copy.is_in(&library));
 
         copy.edited(Seconds(0.0));
@@ -609,10 +628,13 @@ mod tests {
     #[test]
     fn autosaves_keep_the_details_given_in_the_library() {
         let mut library = Library::default();
-        let mut autosave = Autosave::copy_of(Details {
-            name: "1. Spikes".to_owned(),
-            description: "Press the touch sensor.".to_owned(),
-        });
+        let mut autosave = Autosave::copy_of(
+            Details {
+                name: "1. Spikes".to_owned(),
+                description: "Press the touch sensor.".to_owned(),
+            },
+            None,
+        );
         autosave.edited(Seconds(0.0));
         autosave.save(&mut library, file("1. Spikes", "Press the touch sensor."));
         let id = autosave.id.clone();

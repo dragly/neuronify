@@ -110,8 +110,7 @@ pub enum LandingChoice {
         speed: f64,
     },
     Example {
-        name: &'static str,
-        description: &'static str,
+        example: &'static Example,
         world: Box<World>,
     },
     BackToSimulation,
@@ -345,8 +344,7 @@ impl LandingScreen {
                     .map_err(|e| log::error!("Could not load {}: {e}", example.name))
                     .ok()?;
                 Some(LandingChoice::Example {
-                    name: example.name,
-                    description: example.description,
+                    example,
                     world: Box::new(world),
                 })
             }
@@ -1297,15 +1295,10 @@ mod tests {
         );
         let (_, choice) = run(&context, &mut landing, vec![click(false)]);
 
-        let Some(LandingChoice::Example { name, world, .. }) = choice else {
+        let Some(LandingChoice::Example { example, world }) = choice else {
             panic!("clicking the card did not open an example");
         };
         assert_eq!(world.query::<(Entity, &LeakyNeuron)>().iter().count(), 2);
-        let example = EXAMPLE_CATEGORIES
-            .iter()
-            .flat_map(|category| category.examples)
-            .find(|example| example.name == name)
-            .unwrap();
         assert_eq!(
             as_saved(&world, Milliseconds::ZERO, SAVED_SPEED),
             as_saved(&example.spawn().unwrap(), Milliseconds::ZERO, SAVED_SPEED),
@@ -1886,10 +1879,10 @@ mod tests {
         );
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         let (_, choice) = click_text(&context, &mut landing, &mut library, &output, last, primary);
-        let Some(LandingChoice::Example { name, .. }) = choice else {
+        let Some(LandingChoice::Example { example, .. }) = choice else {
             panic!("clicking a card on the page did not open its example");
         };
-        assert_eq!(name, last);
+        assert_eq!(example.name, last);
     }
 
     #[test]

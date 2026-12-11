@@ -102,6 +102,9 @@ const META_VERSION: u32 = 1;
 const LONGEST_META: usize = 64 * 1024;
 const LONGEST_APP: usize = 40;
 const WORLD: &str = "world";
+const EXAMPLE: &str = "example";
+const EXAMPLE_VERSION: u32 = 1;
+const LONGEST_EXAMPLE: usize = 256;
 
 type Upgrade = fn(&mut World) -> Result<(), ComponentError>;
 
@@ -272,6 +275,31 @@ pub fn save(
     speed: f64,
     meta: &Meta,
 ) -> Result<Vec<u8>, SaveError> {
+    save_parts(world, time, speed, meta, &[])
+}
+
+pub fn save_copy(
+    example: &str,
+    world: &World,
+    time: Milliseconds,
+    speed: f64,
+    meta: &Meta,
+) -> Result<Vec<u8>, SaveError> {
+    let example = Part {
+        kind: EXAMPLE,
+        version: EXAMPLE_VERSION,
+        bytes: example.as_bytes(),
+    };
+    save_parts(world, time, speed, meta, &[example])
+}
+
+fn save_parts(
+    world: &World,
+    time: Milliseconds,
+    speed: f64,
+    meta: &Meta,
+    others: &[Part],
+) -> Result<Vec<u8>, SaveError> {
     let mut serializer = postcard::Serializer {
         output: postcard::ser_flavors::StdVec::new(),
     };
@@ -281,7 +309,7 @@ pub fn save(
     body.extend_from_slice(&speed.to_le_bytes());
     body.extend_from_slice(&columns);
     let meta = postcard::to_stdvec(meta).map_err(SaveError::Encode)?;
-    write_parts(&[
+    let saved = [
         Part {
             kind: META,
             version: META_VERSION,
@@ -292,7 +320,8 @@ pub fn save(
             version: WORLD_VERSION,
             bytes: &body,
         },
-    ])
+    ];
+    write_parts(&[&saved[..], others].concat())
 }
 
 fn write_parts(parts: &[Part]) -> Result<Vec<u8>, SaveError> {
@@ -323,6 +352,17 @@ pub fn meta(bytes: &[u8]) -> Option<Meta> {
         app: meta.app.chars().take(LONGEST_APP).collect(),
         ..meta
     })
+}
+
+pub fn example(bytes: &[u8]) -> Option<String> {
+    let Ok(Contents::Parts(parts)) = contents(bytes) else {
+        return None;
+    };
+    let part = parts
+        .iter()
+        .find(|part| part.kind == EXAMPLE && part.version == EXAMPLE_VERSION)
+        .filter(|part| part.bytes.len() <= LONGEST_EXAMPLE)?;
+    std::str::from_utf8(part.bytes).ok().map(str::to_owned)
 }
 
 pub fn with_details(bytes: &[u8], details: &Details) -> Option<Vec<u8>> {
@@ -682,6 +722,28 @@ mod tests {
         let bytes = save(&World::new(), Milliseconds::ZERO, DEFAULT_SPEED, &details()).unwrap();
         let kinds: Vec<&str> = parts_of(&bytes).iter().map(|part| part.kind).collect();
         assert_eq!(kinds, [META, WORLD]);
+    }
+
+    #[test]
+    fn a_copy_names_its_example_and_keeps_it_through_new_details() {
+        let world = World::new();
+        let copy = save_copy(
+            "tutorial/1_spikes.neuronify",
+            &world,
+            Milliseconds::ZERO,
+            DEFAULT_SPEED,
+            &details(),
+        )
+        .unwrap();
+        let renamed = with_details(&copy, &Details::named("Renamed")).unwrap();
+        let own = save(&world, Milliseconds::ZERO, DEFAULT_SPEED, &details()).unwrap();
+        assert_eq!(
+            example(&renamed).as_deref(),
+            Some("tutorial/1_spikes.neuronify")
+        );
+        assert_eq!(meta(&copy), Some(details()));
+        assert!(load(&copy).is_ok());
+        assert_eq!(example(&own), None);
     }
 
     #[test]
