@@ -135,6 +135,14 @@ fn keep_simulated(now: EntityRef, edited: &mut EntityBuilder) {
             ..(*now).clone()
         };
     }
+    if let (Some(now), Some(set)) = (
+        now.get::<&VisualInput>(),
+        edited.get_mut::<&mut VisualInput>(),
+    ) {
+        if set.speed != Hertz(0.0) {
+            set.phase = now.phase;
+        }
+    }
 }
 
 fn take(world: &mut World, entity: Entity) -> Option<EntityBuilder> {
