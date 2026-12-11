@@ -1216,6 +1216,20 @@ fn the_reverse_button_turns_the_picture_around_and_undo_turns_it_back() {
 }
 
 #[test]
+fn undoing_a_reverse_keeps_where_the_moving_picture_has_got_to() {
+    use crate::stimuli::visual_input::VisualInput;
+    let mut world = World::new();
+    let input = Stimulus::VisualInput.spawn(&mut world, Vec3::ZERO);
+    let mut harness = Harness::with(false, world, Some(input));
+    harness.click_button(inspector::REVERSE);
+    harness.world.get::<&mut VisualInput>(input).unwrap().phase = 0.25;
+    harness.press(Modifiers::COMMAND, Key::Z);
+    let picture = harness.world.get::<&VisualInput>(input).unwrap().clone();
+    assert!(picture.speed.0 > 0.0);
+    assert_eq!(picture.phase, 0.25);
+}
+
+#[test]
 fn on_phones_reverse_shows_in_the_peeking_sheet() {
     let mut world = World::new();
     let input = Stimulus::VisualInput.spawn(&mut world, Vec3::ZERO);
