@@ -22,13 +22,13 @@ const LICENSE_TEXT_PADDING: i8 = 12;
 const LICENSE_TEXT_RADIUS: u8 = 8;
 const SECTION_GAP: f32 = 32.0;
 const PARAGRAPH_GAP: f32 = 10.0;
-const SHORT_COMMIT: usize = 8;
+pub const SHORT_COMMIT: usize = 8;
 
 pub const SOURCE_CODE: &str = "https://github.com/dragly/neuronify";
 pub const PAPER: &str = "https://doi.org/10.1523/ENEURO.0022-17.2017";
 const GPL: &str = include_str!("../../../LICENSE");
 
-const DEVELOPMENT_BUILD: &str = "development build";
+pub const DEVELOPMENT_BUILD: &str = "development build";
 const COMMIT: &str = "Commit";
 const INTRO: &str = "Neuronify is an educational tool meant to give intuition for how neurons \
     and neural networks behave.";

@@ -6,6 +6,7 @@ use crate::camera;
 use crate::components::{Milliseconds, NeuronType, Position};
 use crate::constants::{DEFAULT_SPEED, PHYSICS_STEPS_PER_SECOND, SIMULATION_STEPS_PER_SECOND};
 use crate::editor::{Editor, Pan, Targets};
+use crate::examples::{self, Example};
 use crate::feedback::{self, Feedback, Pointer};
 use crate::fire_hint::FireHint;
 use crate::frame_clock::{FrameClock, StepClock};
@@ -18,6 +19,9 @@ use crate::measurement::loudspeaker::{take_heard, Loudspeaker};
 use crate::measurement::Meter;
 use crate::note::Link;
 use crate::rendering::{canvas_bounds, EditorMarks, SceneRenderer, Theme};
+use crate::report::changes::Changes;
+use crate::report::dialog::{ReportChoice, ReportDialog};
+use crate::report::{ExampleCopy, Report};
 use crate::serialization::{Details, LoadError, Meta, SaveError, SavedWorld};
 use glam::Vec3;
 use visula::winit::dpi::PhysicalPosition;
@@ -37,6 +41,7 @@ pub struct Neuronify {
     tapped_background: bool,
     pub landing: Option<LandingScreen>,
     about: Option<AboutScreen>,
+    report: Option<ReportDialog>,
     version: &'static str,
     build: Build,
     editor: Editor,
@@ -138,6 +143,7 @@ enum Opening {
 
 struct ReadFile {
     details: Details,
+    example: Option<&'static Example>,
     saved: SavedWorld,
 }
 
@@ -198,6 +204,7 @@ fn read_file(path: &std::path::Path) -> Result<ReadFile, FileFailure> {
     let saved = crate::serialization::load_from_bytes(&bytes)?;
     Ok(ReadFile {
         details: details(&bytes, &file_stem(path)),
+        example: examples::copied_in(&bytes),
         saved,
     })
 }
@@ -224,6 +231,19 @@ fn saving() -> Saving {
         (false, _) => Saving::Save,
         (true, false) => Saving::SaveOrShare,
         (true, true) => Saving::Share,
+    }
+}
+
+fn save_file(
+    world: &hecs::World,
+    time: Milliseconds,
+    speed: f64,
+    meta: &Meta,
+    example: Option<&Example>,
+) -> Result<Vec<u8>, SaveError> {
+    match example {
+        Some(example) => crate::serialization::save_copy(example.file(), world, time, speed, meta),
+        None => crate::serialization::save(world, time, speed, meta),
     }
 }
 
@@ -283,6 +303,7 @@ impl Neuronify {
             tapped_background: false,
             landing: (!matches!(opened, Some(Ok(_)))).then(|| LandingScreen::new(false)),
             about: None,
+            report: None,
             version,
             build,
             editor: Editor::default(),
@@ -310,7 +331,7 @@ impl Neuronify {
             saving: saving(),
             speakers: Speakers::default(),
             library: Library::open(),
-            autosave: Autosave::copy_of(Details::named(UNTITLED)),
+            autosave: Autosave::copy_of(Details::named(UNTITLED), None),
             hitboxes: debug_view().as_deref() == Some("hitboxes"),
             touch_reach: input::TOUCH_REACH,
             feedback: Feedback::default(),
@@ -393,20 +414,19 @@ impl Neuronify {
             return;
         };
         self.editor.selection = None;
-        let Some(example) = crate::examples::find(&file) else {
+        let Some(example) = examples::find(&file) else {
             if !self.open_beside_origin(&file) {
                 self.show_landing();
             }
             return;
         };
         match example.spawn() {
-            Ok(world) => {
-                let autosave = Autosave::copy_of(Details {
-                    name: example.name.to_owned(),
-                    description: example.description.to_owned(),
-                });
-                self.open_world(world, Milliseconds::ZERO, DEFAULT_SPEED, autosave)
-            }
+            Ok(world) => self.open_world(
+                world,
+                Milliseconds::ZERO,
+                DEFAULT_SPEED,
+                Autosave::copy_of_example(example),
+            ),
             Err(error) => self.file_error = Some(FileError::load(error)),
         }
     }
@@ -550,18 +570,19 @@ impl Neuronify {
 
     fn saved_as(&mut self, meta: &Meta) -> Result<Vec<u8>, SaveError> {
         self.engine.store(&mut self.world);
-        crate::serialization::save(&self.world, self.time, self.speed, meta)
+        let example = self.autosave.example();
+        save_file(&self.world, self.time, self.speed, meta, example)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn save(&mut self) {
+    fn save(&mut self) -> bool {
         let meta = self.autosave.meta(&self.library, self.version);
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Neuronify", &["neuronify"])
             .set_file_name(suggested_file_name(&meta.name))
             .save_file()
         else {
-            return;
+            return false;
         };
         let meta = Meta {
             name: file_stem(&path),
@@ -573,41 +594,72 @@ impl Neuronify {
             .and_then(|bytes| {
                 std::fs::write(&path, bytes).map_err(|error| FileFailure::Write { path, error })
             });
-        if let Err(error) = written {
-            log::error!("{error}");
-            self.file_error = Some(FileError::save(error));
+        match written {
+            Ok(()) => true,
+            Err(error) => {
+                log::error!("{error}");
+                self.file_error = Some(FileError::save(error));
+                false
+            }
         }
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn save(&mut self) {
-        match self.saved() {
-            Ok(bytes) => {
-                if let Err(error) = crate::web::download(&bytes, SAVED_NAME) {
-                    log::error!("Could not save: {error:?}");
-                    self.file_error = Some(FileError::save(crate::web::reason(&error)));
-                }
+    fn save(&mut self) -> bool {
+        let downloaded = self.saved().map_err(FileError::save).and_then(|bytes| {
+            crate::web::download(&bytes, SAVED_NAME).map_err(|error| {
+                log::error!("Could not save: {error:?}");
+                FileError::save(crate::web::reason(&error))
+            })
+        });
+        match downloaded {
+            Ok(()) => true,
+            Err(error) => {
+                self.file_error = Some(error);
+                false
             }
-            Err(error) => self.file_error = Some(FileError::save(error)),
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn share(&mut self) {
-        self.save();
+    fn share(&mut self) -> bool {
+        self.save()
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn share(&mut self) {
-        match self.saved() {
-            Ok(bytes) => {
-                if let Err(error) = crate::web::share(&bytes, SAVED_NAME) {
-                    log::error!("Could not share: {error:?}");
-                    self.file_error = Some(FileError::save(crate::web::reason(&error)));
-                }
+    fn share(&mut self) -> bool {
+        let shared = self.saved().map_err(FileError::save).and_then(|bytes| {
+            crate::web::share(&bytes, SAVED_NAME).map_err(|error| {
+                log::error!("Could not share: {error:?}");
+                FileError::save(crate::web::reason(&error))
+            })
+        });
+        match shared {
+            Ok(()) => true,
+            Err(error) => {
+                self.file_error = Some(error);
+                false
             }
-            Err(error) => self.file_error = Some(FileError::save(error)),
         }
+    }
+
+    fn save_for_report(&mut self) -> bool {
+        match self.saving {
+            Saving::Share => self.share(),
+            Saving::Save | Saving::SaveOrShare => self.save(),
+        }
+    }
+
+    fn open_report(&mut self) {
+        let meta = self.autosave.meta(&self.library, self.version);
+        let copy = self.autosave.example().and_then(|example| {
+            Changes::of_copy(example, &self.world, &meta.description)
+                .map_err(|error| log::error!("Could not compare with {}: {error}", example.name))
+                .ok()
+                .map(|changes| ExampleCopy { example, changes })
+        });
+        let report = Report::new(meta.name, copy, self.version, self.build);
+        self.report = Some(ReportDialog::new(report));
     }
 
     fn note_edits(&mut self) {
@@ -668,6 +720,7 @@ impl Neuronify {
         self.gui.forget_world();
         self.fire_hint.forget_world();
         self.feedback = Feedback::default();
+        self.report = None;
         self.landing = None;
         self.frame_scene_requested = true;
     }
@@ -697,7 +750,7 @@ impl Neuronify {
             file.saved.world,
             file.saved.time,
             file.saved.speed,
-            Autosave::copy_of(file.details),
+            Autosave::copy_of(file.details, file.example),
         );
         self.origin = Some(origin);
     }
@@ -742,16 +795,16 @@ impl Neuronify {
     ) -> Result<(), FileFailure> {
         let saved = crate::serialization::load_from_bytes(bytes)?;
         let details = details(bytes, file_name);
+        let example = examples::copied_in(bytes);
         let autosave = match opening {
             Opening::Import => {
                 let meta = Meta::of(&details, self.version);
-                let bytes =
-                    crate::serialization::save(&saved.world, saved.time, saved.speed, &meta)?;
+                let bytes = save_file(&saved.world, saved.time, saved.speed, &meta, example)?;
                 let id = self.library.create(details, bytes);
                 Autosave::saved(&self.library, id)
             }
             #[cfg(target_arch = "wasm32")]
-            Opening::Copy => Autosave::copy_of(details),
+            Opening::Copy => Autosave::copy_of(details, example),
         };
         self.open_world(saved.world, saved.time, saved.speed, autosave);
         Ok(())
@@ -966,18 +1019,11 @@ impl visula::Simulation for Neuronify {
         }
         if let Some(landing) = &mut self.landing {
             match landing.show(context, self.theme, &mut self.library) {
-                Some(LandingChoice::Example {
-                    name,
-                    description,
-                    world,
-                }) => self.open_world(
+                Some(LandingChoice::Example { example, world }) => self.open_world(
                     *world,
                     Milliseconds::ZERO,
                     DEFAULT_SPEED,
-                    Autosave::copy_of(Details {
-                        name: name.to_owned(),
-                        description: description.to_owned(),
-                    }),
+                    Autosave::copy_of_example(example),
                 ),
                 Some(LandingChoice::Saved {
                     id,
@@ -989,7 +1035,7 @@ impl visula::Simulation for Neuronify {
                     self.open_world(*world, time, speed, autosave)
                 }
                 Some(LandingChoice::NewSimulation) => {
-                    let autosave = Autosave::copy_of(Details::named(UNTITLED));
+                    let autosave = Autosave::copy_of(Details::named(UNTITLED), None);
                     self.open_world(
                         hecs::World::new(),
                         Milliseconds::ZERO,
@@ -1032,10 +1078,28 @@ impl visula::Simulation for Neuronify {
             Some(MenuChoice::About) => {
                 self.about = Some(AboutScreen::new(self.version, self.build))
             }
-            Some(MenuChoice::Save) => self.save(),
-            Some(MenuChoice::Share) => self.share(),
+            Some(MenuChoice::Save) => {
+                self.save();
+            }
+            Some(MenuChoice::Share) => {
+                self.share();
+            }
             Some(MenuChoice::Open) => self.open(),
+            Some(MenuChoice::Feedback) => self.open_report(),
             None => {}
+        }
+        let reported = self
+            .report
+            .as_mut()
+            .and_then(|report| report.show(context, self.theme));
+        match reported {
+            Some(ReportChoice::Close) => self.report = None,
+            Some(ReportChoice::SaveFile) if self.save_for_report() => {
+                if let Some(report) = &mut self.report {
+                    report.file_saved();
+                }
+            }
+            Some(ReportChoice::SaveFile) | None => {}
         }
         if let Some(hint) = self.connection_hint() {
             let tip = camera::screen_position(application, hint.label);
@@ -1073,7 +1137,8 @@ impl visula::Simulation for Neuronify {
         ) {
             self.save_edits();
         }
-        if (self.landing.is_some() || self.about.is_some()) && is_press_scroll_or_touch(event) {
+        let covered = self.landing.is_some() || self.about.is_some() || self.report.is_some();
+        if covered && is_press_scroll_or_touch(event) {
             return;
         }
         if let Event::WindowEvent { window_id, .. } = event {

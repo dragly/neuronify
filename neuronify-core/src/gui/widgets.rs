@@ -1,5 +1,5 @@
 use egui::{
-    pos2, vec2, Align2, Color32, FontId, Painter, Rect, Response, Sense, Stroke, Ui, Vec2,
+    pos2, vec2, Align2, Color32, FontId, Id, Painter, Rect, Response, Sense, Stroke, Ui, Vec2,
     WidgetInfo, WidgetType,
 };
 
@@ -67,6 +67,25 @@ pub fn icon_row(ui: &mut Ui, chrome: &Chrome, icon: Icon, label: &str) -> Respon
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     response
+}
+
+pub fn close_button(ui: &mut Ui, chrome: &Chrome, rect: Rect, id: Id) -> Response {
+    let response = ui.interact(rect, id, Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, ROW_RADIUS, chrome.raised);
+    }
+    paint_icon(
+        ui.painter(),
+        Icon::Close,
+        Rect::from_center_size(rect.center(), Vec2::splat(ROW_ICON)),
+        if response.hovered() {
+            chrome.text
+        } else {
+            chrome.subtext
+        },
+    );
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
+    response.on_hover_text("Close")
 }
 
 pub fn segmented<T: PartialEq + Copy>(

@@ -553,6 +553,19 @@ fn the_menu_picks_rings_and_which_way_they_point() {
 }
 
 #[test]
+fn the_menu_reaches_down_to_the_margin_before_it_scrolls() {
+    let screen = vec2(SCREEN.x, 700.0);
+    let mut harness = Harness::sized(screen, true, World::new(), None);
+    harness.click_text("Menu");
+    let menu = harness
+        .context
+        .memory(|memory| memory.area_rect(Id::new("menu")))
+        .unwrap();
+    assert!(menu.bottom() <= screen.y - MARGIN);
+    assert!(menu.bottom() > screen.y - MARGIN - MENU_ROW_HEIGHT);
+}
+
+#[test]
 fn the_menu_switches_the_theme() {
     let mut harness = Harness::new(true);
     harness.click_text("Menu");
@@ -576,6 +589,15 @@ fn the_menu_opens_about() {
     harness.click_text("About Neuronify");
     assert_eq!(harness.choice, Some(MenuChoice::About));
     assert!(!harness.shows("About Neuronify"));
+}
+
+#[test]
+fn the_menu_opens_feedback() {
+    let mut harness = Harness::new(false);
+    harness.click_text("Menu");
+    harness.click_text("Send feedback…");
+    assert_eq!(harness.choice, Some(MenuChoice::Feedback));
+    assert!(!harness.shows("Send feedback…"));
 }
 
 #[test]
@@ -1200,6 +1222,20 @@ fn the_reverse_button_turns_the_picture_around_and_undo_turns_it_back() {
     assert!(harness.shows(&format!("{forward:.1}")));
     harness.press(Modifiers::COMMAND, Key::Z);
     assert_eq!(speed(&harness), forward);
+}
+
+#[test]
+fn undoing_a_reverse_keeps_where_the_moving_picture_has_got_to() {
+    use crate::stimuli::visual_input::VisualInput;
+    let mut world = World::new();
+    let input = Stimulus::VisualInput.spawn(&mut world, Vec3::ZERO);
+    let mut harness = Harness::with(false, world, Some(input));
+    harness.click_button(inspector::REVERSE);
+    harness.world.get::<&mut VisualInput>(input).unwrap().phase = 0.25;
+    harness.press(Modifiers::COMMAND, Key::Z);
+    let picture = harness.world.get::<&VisualInput>(input).unwrap().clone();
+    assert!(picture.speed.0 > 0.0);
+    assert_eq!(picture.phase, 0.25);
 }
 
 #[test]

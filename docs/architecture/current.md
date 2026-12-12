@@ -268,7 +268,8 @@ and a Neuronify 1 tutorial's next link opens the file beside it.
 
 ### Saving
 
-Both ways go through `Engine::store` and `serialization::save(world, time, speed, meta)`:
+Both ways go through `Engine::store` and `serialization::save(world, time, speed, meta)`,
+or `save_copy` for a copy of an example:
 
 ```mermaid
 flowchart TB
@@ -320,6 +321,8 @@ and `serialization/current.rs` lists what it keeps:
 The meta part comes first and holds the name, the description
 and the version of the Neuronify that wrote the file,
 so a Neuronify that cannot read the world can still show them.
+A copy of an example also holds an example part with the example's file name,
+which `Autosave` keeps when the copy is reopened from the library or a file.
 The world part holds what files before the container held after their version:
 
 | Bytes | Content |
@@ -441,7 +444,7 @@ flowchart TB
 | Layer | Modules |
 | --- | --- |
 | Shell | `app` (owns the `World`, `Engine`, time, speed, library and autosave), `web`, `frame_clock`, `audio`, `window` |
-| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `app_icon`, `third_party`, `links` |
+| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `report` (with `changes` and `dialog`), `app_icon`, `third_party`, `links` |
 | Editing | `editor` (with `targets`, `attach`, `drag` and `history`), `tools`, `tips`, `elements`, `dendrites` |
 | Simulation | `simulation` (`engine`, `model`, `mammal`, `stimulation`, `firing_rate`, `spatial`) |
 | Rendering | `rendering` (`World` to `Scene`, drawn by `SceneRenderer`) |
@@ -520,6 +523,7 @@ A new component may have to go in several places:
 - An arm in `copy_edited` in `editor/history.rs`, which matches every saved component:
   copied if an edit can change it, so undo brings it back,
   and in `keep_simulated` too if the simulation also changes it.
+  `report::changes` uses the same two to tell what a copy of an example changed.
 - `Fingerprint::of`, if the engine builds from it, or the network won't rebuild.
 - A new save version and its arm in `serialization/current.rs`, if files should keep it.
 
@@ -556,6 +560,13 @@ such as a grab, a neuron placed or an ending attached.
 
 `LandingScreen::show` and `Gui::show` return what was picked for `app` to carry out,
 so a choice shows from the next frame.
+
+Send feedback… in the menu opens `ReportDialog` over the circuit.
+For a copy of an example, `report::changes` compares the `World` with the example's file,
+and `Report` turns that, the build and a comment into the text that Copy puts on the clipboard
+and Open issue puts in a new GitHub issue.
+`links` copies and opens links on a click, and on the web at the pointer's release,
+since Safari allows both only while the browser handles the event.
 
 ### Tests
 

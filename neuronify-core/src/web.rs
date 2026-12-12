@@ -30,8 +30,23 @@ const KEYBOARD_STYLE: &str = "position: absolute; left: 0; top: 0; opacity: 0; \
     pointer-events: none; border: 0; padding: 0; margin: 0; resize: none; overflow: hidden; \
     font-size: 16px;";
 
-struct PressedLink {
-    url: String,
+#[derive(Clone, PartialEq)]
+enum Release {
+    Open(String),
+    Copy(String),
+}
+
+impl Release {
+    fn act(&self) {
+        match self {
+            Release::Open(url) => open_in_new_tab(url),
+            Release::Copy(text) => copy(text),
+        }
+    }
+}
+
+struct Pressed {
+    release: Release,
     context: egui::Context,
     pass: u64,
 }
@@ -99,9 +114,10 @@ thread_local! {
     static FETCHING: Cell<bool> = const { Cell::new(false) };
     static MISSING_LINK: Cell<bool> = const { Cell::new(false) };
     static LOADING_SCREEN_SHOWN: Cell<bool> = const { Cell::new(true) };
-    static PRESSED_LINK: RefCell<Option<PressedLink>> = const { RefCell::new(None) };
-    static OPENED_ON_POINTER_UP: RefCell<Option<String>> = const { RefCell::new(None) };
-    static LISTENING_FOR_LINK_RELEASE: Cell<bool> = const { Cell::new(false) };
+    static PRESSED: RefCell<Option<Pressed>> = const { RefCell::new(None) };
+    static DONE_ON_POINTER_UP: RefCell<Option<Release>> = const { RefCell::new(None) };
+    static LISTENING_FOR_RELEASE: Cell<bool> = const { Cell::new(false) };
+    static COPY_FAILED: Cell<bool> = const { Cell::new(false) };
     static TOUCHED_FIELD: RefCell<Option<TouchedField>> = const { RefCell::new(None) };
     static LISTENING_FOR_FIELD_RELEASE: Cell<bool> = const { Cell::new(false) };
     static KEYBOARD: RefCell<Option<Keyboard>> = const { RefCell::new(None) };
@@ -286,41 +302,71 @@ pub fn take_share_failure() -> Option<JsValue> {
 }
 
 pub fn open_on_pointer_up(response: &egui::Response, url: &str) {
+    act_on_pointer_up(response, Release::Open(url.to_owned()));
+}
+
+pub fn copy_on_pointer_up(response: &egui::Response, text: &str) {
+    act_on_pointer_up(response, Release::Copy(text.to_owned()));
+}
+
+pub fn take_copy_failure() -> bool {
+    COPY_FAILED.replace(false)
+}
+
+fn act_on_pointer_up(response: &egui::Response, release: Release) {
     if response.is_pointer_button_down_on() && response.contains_pointer() {
-        PRESSED_LINK.with(|pressed| {
-            *pressed.borrow_mut() = Some(PressedLink {
-                url: url.to_owned(),
+        PRESSED.with(|pressed| {
+            *pressed.borrow_mut() = Some(Pressed {
+                release: release.clone(),
                 context: response.ctx.clone(),
                 pass: response.ctx.cumulative_pass_nr(),
             })
         });
-        listen_for_link_release();
+        listen_for_release();
     }
     if response.clicked() {
-        let opened = OPENED_ON_POINTER_UP.with(|opened| opened.borrow_mut().take());
-        if opened.as_deref() != Some(url) {
-            open_in_new_tab(url);
+        let done = DONE_ON_POINTER_UP.with(|done| done.borrow_mut().take());
+        if done.as_ref() != Some(&release) {
+            release.act();
         }
     }
 }
 
-fn listen_for_link_release() {
-    if LISTENING_FOR_LINK_RELEASE.with(|listening| listening.replace(true)) {
+fn listen_for_release() {
+    if LISTENING_FOR_RELEASE.with(|listening| listening.replace(true)) {
         return;
     }
     let listening = once_on_pointer_up(|| {
-        LISTENING_FOR_LINK_RELEASE.with(|listening| listening.set(false));
-        let pressed = PRESSED_LINK.with(|pressed| pressed.borrow_mut().take());
-        let released = pressed.filter(|link| link.context.cumulative_pass_nr() == link.pass + 1);
-        if let Some(link) = &released {
-            open_in_new_tab(&link.url);
+        LISTENING_FOR_RELEASE.with(|listening| listening.set(false));
+        let pressed = PRESSED.with(|pressed| pressed.borrow_mut().take());
+        let released =
+            pressed.filter(|pressed| pressed.context.cumulative_pass_nr() == pressed.pass + 1);
+        if let Some(pressed) = &released {
+            pressed.release.act();
         }
-        OPENED_ON_POINTER_UP.with(|opened| *opened.borrow_mut() = released.map(|link| link.url));
+        DONE_ON_POINTER_UP
+            .with(|done| *done.borrow_mut() = released.map(|pressed| pressed.release));
     });
     if let Err(error) = listening {
-        LISTENING_FOR_LINK_RELEASE.with(|listening| listening.set(false));
-        log::error!("Could not listen for the link's release: {error:?}");
+        LISTENING_FOR_RELEASE.with(|listening| listening.set(false));
+        log::error!("Could not listen for the release: {error:?}");
     }
+}
+
+fn copy(text: &str) {
+    let clipboard = web_sys::window().map(|window| window.navigator().clipboard());
+    let Some(clipboard) = clipboard.filter(|clipboard| !clipboard.is_undefined()) else {
+        log::error!("Could not copy: the browser has no clipboard here");
+        COPY_FAILED.set(true);
+        return;
+    };
+    let written = JsFuture::from(clipboard.write_text(text));
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = written.await {
+            log::error!("Could not copy: {error:?}");
+            COPY_FAILED.set(true);
+        }
+    });
 }
 
 fn once_on_pointer_up(on_pointer_up: impl FnOnce() + 'static) -> Result<(), JsValue> {

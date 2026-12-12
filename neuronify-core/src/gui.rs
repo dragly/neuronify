@@ -69,6 +69,7 @@ pub enum MenuChoice {
     Share,
     Examples,
     About,
+    Feedback,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -593,7 +594,8 @@ fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Control
         .show(context, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(MENU_WIDTH);
-                ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                ui.set_max_height(room);
+                ScrollArea::vertical().show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
                     if icon_row(ui, chrome, Icon::Folder, "Open…").clicked() {
                         picked = Some(MenuChoice::Open);
@@ -613,6 +615,9 @@ fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Control
                     }
                     if icon_row(ui, chrome, Icon::Info, "About Neuronify").clicked() {
                         picked = Some(MenuChoice::About);
+                    }
+                    if icon_row(ui, chrome, Icon::Feedback, "Send feedback…").clicked() {
+                        picked = Some(MenuChoice::Feedback);
                     }
                     let support = icon_row(ui, chrome, Icon::Heart, "Support Neuronify");
                     links::open_on_click(&support, links::SUPPORT);
