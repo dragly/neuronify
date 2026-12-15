@@ -7,6 +7,9 @@ license = "GPL-3.0-only"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+vetted-examples = []
+
 [dependencies]
 visula = { git = "https://github.com/dragly/visula", rev = "e703b977a178eceb19f2d966d3535fc09e597bb0" }
 visula-derive = { git = "https://github.com/dragly/visula", rev = "e703b977a178eceb19f2d966d3535fc09e597bb0" }
