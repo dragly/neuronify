@@ -4,6 +4,9 @@ inputs:
   dist:
     description: Folder to build into, relative to the repository
     required: true
+  features:
+    description: Cargo features to turn on, separated by commas
+    default: ""
 runs:
   using: composite
   steps:
@@ -24,4 +27,5 @@ runs:
       working-directory: neuronify
       env:
         DIST: ${{ github.workspace }}/${{ inputs.dist }}
-      run: trunk build --release --public-url ./ --dist "$DIST"
+        FEATURES: ${{ inputs.features }}
+      run: trunk build --release --features "$FEATURES" --public-url ./ --dist "$DIST"

@@ -35,6 +35,7 @@ parts:
     plugin: rust
     source: .
     rust-path: [neuronify]
+    rust-features: [vetted-examples]
     build-packages:
       - libasound2-dev
       - pkg-config
