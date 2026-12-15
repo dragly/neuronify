@@ -18,10 +18,41 @@ macro_rules! saved {
     };
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Vetting {
+    Vetted,
+    Unvetted,
+}
+
+#[derive(Clone, Copy)]
+pub enum ExamplesShown {
+    Vetted,
+    All,
+}
+
+impl ExamplesShown {
+    pub const fn in_this_build() -> ExamplesShown {
+        if cfg!(feature = "vetted-examples") {
+            ExamplesShown::Vetted
+        } else {
+            ExamplesShown::All
+        }
+    }
+
+    pub fn includes(self, example: &Example) -> bool {
+        match (self, example.vetting) {
+            (ExamplesShown::All, Vetting::Vetted | Vetting::Unvetted)
+            | (ExamplesShown::Vetted, Vetting::Vetted) => true,
+            (ExamplesShown::Vetted, Vetting::Unvetted) => false,
+        }
+    }
+}
+
 pub struct Example {
     pub name: &'static str,
     pub description: &'static str,
     pub contents: Contents,
+    pub vetting: Vetting,
 }
 
 impl Example {
@@ -66,58 +97,69 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 name: "1. Spikes",
                 description: "Press the touch sensor and the neuron fires a spike.",
                 contents: saved!("tutorial/1_spikes.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "2. Leak currents",
                 description: "The neuron builds up potential from incoming currents, \
                     but a continuous leak current brings it down again.",
                 contents: saved!("tutorial/2_leaks.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "3. Push and pull",
                 description: "Excitatory neurons push others toward firing. \
                     Inhibitory neurons pull them back.",
                 contents: saved!("tutorial/3_push_and_pull.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "4. Choosing sides",
                 description: "Two sides pull each other down, so only one of them fires.",
                 contents: saved!("tutorial/4_choosing.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "5. Sharpening edges",
                 description: "Neighbors pull on each other and make an edge stand out.",
                 contents: saved!("tutorial/5_sharpening_edges.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "6. Keeping a rhythm",
                 description: "Close a loop of neurons and it keeps a beat on its own.",
                 contents: saved!("tutorial/6_keeping_a_rhythm.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "7. Axons",
                 description: "Spikes travel as action potentials along axons in real neurons.",
                 contents: saved!("tutorial/7_axons.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "8. Myelination",
                 description: "Wrapping an axon in myelin makes spikes travel faster along it.",
                 contents: saved!("tutorial/8_myelin.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "9. Dendrites",
                 description: "Axons can be connected to dendrites with synaptic connections.",
                 contents: saved!("tutorial/9_dendrites.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "10. Coincidence",
                 description: "Weak inputs make a neuron fire only when they arrive together.",
                 contents: saved!("tutorial/10_coincidence.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "11. Inhibition on a branch",
                 description: "Inhibition on a dendrite silences only the inputs beyond it.",
                 contents: saved!("tutorial/11_inhibition_on_a_branch.neuronify"),
+                vetting: Vetting::Vetted,
             },
         ],
     },
@@ -129,29 +171,34 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 description: "This neuron gets harder to excite each time it fires, \
                     and recovers after a rest.",
                 contents: saved!("adaptation.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Bursting",
                 description: "One press makes this neuron fire a quick series of spikes.",
                 contents: saved!("bursting.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Firing threshold",
                 description: "A steady current makes a neuron fire only when it is strong enough, \
                     and faster the stronger it gets.",
                 contents: saved!("firing_threshold.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Refractory period",
                 description: "After each spike a neuron needs a short rest, \
                     which limits how fast it can fire.",
                 contents: saved!("refractory_period.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Body temperature",
                 description: "Neurons with channels from mammals at 37 °C, \
                     to compare with the textbook squid channels.",
                 contents: saved!("body_temperature.neuronify"),
+                vetting: Vetting::Vetted,
             },
         ],
     },
@@ -163,23 +210,27 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 description: "One input is not enough to make the neuron fire, \
                     but several together, or one repeated quickly, are.",
                 contents: saved!("summation.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Reverberation",
                 description: "One press keeps a loop of neurons firing until one of them tires.",
                 contents: saved!("reverberation.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Half-center oscillator",
                 description: "Two neurons that hold each other back take turns firing, \
                     like the circuits behind walking.",
                 contents: saved!("half_center_oscillator.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Feedback loops",
                 description: "Feedback that excites makes a rhythm faster, \
                     and feedback that inhibits makes it slower.",
                 contents: saved!("feedback_loops.neuronify"),
+                vetting: Vetting::Vetted,
             },
         ],
     },
@@ -191,24 +242,28 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 description: "Holding back the neuron that holds back the output \
                     lets the output fire.",
                 contents: saved!("disinhibition.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Feedback inhibition",
                 description: "The output wakes an inhibitory neuron \
                     that reaches back and slows the chain down.",
                 contents: saved!("feedback_inhibition.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Lateral inhibition",
                 description: "Neighbors hold each other back, \
                     so the strongest touch stands out clearly.",
                 contents: saved!("lateral_inhibition.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Adaptive inhibition",
                 description: "An inhibitory neuron adapts, \
                     and the neuron it holds back fires more and more.",
                 contents: saved!("adaptive_inhibition.neuronify"),
+                vetting: Vetting::Vetted,
             },
         ],
     },
@@ -220,12 +275,14 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 description: "Each neuron watches its own spot of the picture \
                     and fires when a moving dot crosses it.",
                 contents: saved!("receptive_fields.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Listening to a neuron",
                 description: "Hear a neuron click as stripes of light pass \
                     at the angle it prefers.",
                 contents: saved!("listening_to_a_neuron.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Direction selectivity",
@@ -233,6 +290,7 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                     The output fires only when it moves one way, \
                     because the next spot along vetoes the signal the other way.",
                 contents: saved!("labs/direction_selectivity.neuronify"),
+                vetting: Vetting::Vetted,
             },
         ],
     },
@@ -244,24 +302,28 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 description: "Press a touch sensor and a bump of activity forms on the ring \
                     and stays after you let go. Press another to move it.",
                 contents: saved!("labs/ring_attractor.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Ring attractor with noise",
                 description: "Random input keeps every cell flickering, \
                     but a bump you start still holds its place.",
                 contents: saved!("labs/ring_attractor_noise.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Hopfield network",
                 description: "Press two neurons of a letter, \
                     and the grid fills in the rest of the letter from memory.",
                 contents: saved!("labs/hopfield.neuronify"),
+                vetting: Vetting::Vetted,
             },
             Example {
                 name: "Hopfield network, overloaded",
                 description: "The same grid with five letters stored. \
                     Cues now land on other letters or on blends that were never stored.",
                 contents: saved!("labs/hopfield_overloaded.neuronify"),
+                vetting: Vetting::Vetted,
             },
         ],
     },
@@ -272,6 +334,7 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
             description: "Start a bump with a touch sensor, then raise a turn current. \
                 The bump runs round the ring and stays where it is when you turn the current off.",
             contents: saved!("labs/compass.neuronify"),
+            vetting: Vetting::Vetted,
         }],
     },
 ];
@@ -293,6 +356,20 @@ mod tests {
         let speed = |file: &str| find(file).unwrap().open().unwrap().speed;
         assert_eq!(speed("tutorial/8_myelin.neuronify"), 1.0);
         assert_eq!(speed("labs/compass.neuronify"), 8.0);
+    }
+
+    #[test]
+    fn only_the_full_set_includes_unvetted_examples() {
+        let example = |vetting| Example {
+            name: "",
+            description: "",
+            contents: saved!("summation.neuronify"),
+            vetting,
+        };
+        assert!(ExamplesShown::All.includes(&example(Vetting::Vetted)));
+        assert!(ExamplesShown::All.includes(&example(Vetting::Unvetted)));
+        assert!(ExamplesShown::Vetted.includes(&example(Vetting::Vetted)));
+        assert!(!ExamplesShown::Vetted.includes(&example(Vetting::Unvetted)));
     }
 
     #[test]

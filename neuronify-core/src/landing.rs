@@ -16,7 +16,7 @@ use egui::{
 use hecs::World;
 
 use crate::components::{Milliseconds, Seconds};
-use crate::examples::{Example, EXAMPLE_CATEGORIES};
+use crate::examples::{Example, ExamplesShown, EXAMPLE_CATEGORIES};
 use crate::gui::icons::{paint_icon, Icon};
 use crate::gui::text_field::{show_keyboard_on_tap, Lines};
 use crate::library::{Library, SavedSimulation};
@@ -215,13 +215,14 @@ pub struct LandingScreen {
 }
 
 impl LandingScreen {
-    pub fn new(can_go_back: bool) -> LandingScreen {
+    pub fn new(can_go_back: bool, shown: ExamplesShown) -> LandingScreen {
         let examples_by_category = EXAMPLE_CATEGORIES
             .iter()
             .map(|category| {
                 category
                     .examples
                     .iter()
+                    .filter(|example| shown.includes(example))
                     .filter_map(|example| {
                         let world = example
                             .spawn()
@@ -443,6 +444,9 @@ impl LandingScreen {
     fn section(&mut self, ui: &mut Ui, width: f32, section: Section) -> Option<Picked> {
         let colors = Colors::of(self.theme);
         let cards = self.cards(section);
+        if cards.is_empty() {
+            return None;
+        }
         let mut picked = None;
         let header = heading(ui, colors, width, section.title());
         if cards.len() > CARDS_PER_SECTION && see_all(ui, colors, header, section).clicked() {
@@ -951,7 +955,7 @@ mod tests {
     use hecs::Entity;
 
     #[test]
-    fn the_loading_screen_shows_the_sections_and_cards_of_the_landing_screen() {
+    fn the_loading_screen_shows_the_sections_and_cards_of_the_released_landing_screen() {
         let page = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../neuronify/index.html"
@@ -971,9 +975,13 @@ mod tests {
                 )
             })
             .collect();
-        let expected: Vec<(usize, usize)> = EXAMPLE_CATEGORIES
+        let landing = LandingScreen::new(false, ExamplesShown::Vetted);
+        let expected: Vec<(usize, usize)> = landing
+            .examples_by_category
             .iter()
-            .map(|category| match category.examples.len() {
+            .map(Vec::len)
+            .filter(|&count| count > 0)
+            .map(|count| match count {
                 count if count > CARDS_PER_SECTION => (CARDS_PER_SECTION - 1, 1),
                 count => (count, 0),
             })
@@ -981,7 +989,7 @@ mod tests {
         assert_eq!(sections.len(), 1 + expected.len());
         assert_eq!(sections[1..], expected);
         let folders = page.matches(r#"<div class="card folder">"#).count();
-        assert_eq!(folders, EXAMPLE_CATEGORIES.len());
+        assert_eq!(folders, expected.len());
     }
 
     const WINDOW_WITH_ROOM_FOR_EVERY_SECTION: Vec2 = vec2(1280.0, 2400.0);
@@ -1186,7 +1194,7 @@ mod tests {
     #[test]
     fn the_about_link_comes_after_the_last_section() {
         let context = egui::Context::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let screen_with_room_for_the_whole_landing = vec2(1280.0, 8000.0);
         let (output, _) = run_sized(
             &context,
@@ -1223,7 +1231,7 @@ mod tests {
     #[test]
     fn the_support_link_sits_beside_about_and_opens_the_support_page() {
         let context = egui::Context::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let screen_with_room_for_the_whole_landing = vec2(1280.0, 8000.0);
         let (output, _) = run_sized(
             &context,
@@ -1277,7 +1285,7 @@ mod tests {
     #[test]
     fn clicking_a_card_opens_its_example() {
         let context = egui::Context::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run(&context, &mut landing, vec![]);
         run_previews(&mut landing);
         let position = text_position(&output, "1. Spikes").unwrap() + vec2(4.0, 4.0);
@@ -1320,16 +1328,24 @@ mod tests {
             }]
         };
         let context = egui::Context::default();
-        let (_, choice) = run(&context, &mut LandingScreen::new(false), escape());
+        let (_, choice) = run(
+            &context,
+            &mut LandingScreen::new(false, ExamplesShown::All),
+            escape(),
+        );
         assert!(choice.is_none());
-        let (_, choice) = run(&context, &mut LandingScreen::new(true), escape());
+        let (_, choice) = run(
+            &context,
+            &mut LandingScreen::new(true, ExamplesShown::All),
+            escape(),
+        );
         assert!(matches!(choice, Some(LandingChoice::BackToSimulation)));
     }
 
     #[test]
     fn previews_out_of_view_do_not_run() {
         let context = egui::Context::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let window_with_room_for_two_rows = vec2(1280.0, 700.0);
         run_sized(
             &context,
@@ -1355,7 +1371,7 @@ mod tests {
         let screen = vec2(1280.0, 800.0);
         for theme in [Theme::Dark, Theme::Light] {
             let context = egui::Context::default();
-            let mut landing = LandingScreen::new(false);
+            let mut landing = LandingScreen::new(false, ExamplesShown::All);
             let library = &mut Library::default();
             let (output, _) = run_at(&context, &mut landing, library, vec![], screen, 0.0, theme);
             let background = Colors::of(theme).background;
@@ -1369,7 +1385,7 @@ mod tests {
     #[test]
     fn still_previews_are_drawn_again_when_the_theme_changes() {
         let context = egui::Context::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         landing.examples_by_category[0][0].preview.showing = Showing::Still(None);
         for theme in [Theme::Dark, Theme::Light] {
             run_at(
@@ -1392,7 +1408,7 @@ mod tests {
     #[test]
     fn live_previews_are_hidden_while_warming_up_and_then_fade_in() {
         let context = egui::Context::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let screen = vec2(1280.0, 800.0);
         let neuron_opacities = |output: &egui::FullOutput| -> Vec<u8> {
             output
@@ -1446,7 +1462,7 @@ mod tests {
     fn your_simulations_come_first_with_the_newest_after_the_new_card() {
         let context = egui::Context::default();
         let mut library = library_with(&["Older", "Newer"]);
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         let position = |text| text_position(&output, text).unwrap();
         assert!(position(YOUR_SIMULATIONS).y < position("Getting started").y);
@@ -1459,7 +1475,7 @@ mod tests {
     fn the_new_card_starts_an_empty_simulation() {
         let context = egui::Context::default();
         let mut library = Library::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         let primary = PointerButton::Primary;
         let (_, choice) = click_text(
@@ -1478,7 +1494,7 @@ mod tests {
         let context = egui::Context::default();
         let mut library = library_with(&["Mine"]);
         let id = library.simulations()[0].id.clone();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         run_previews(&mut landing);
         let primary = PointerButton::Primary;
@@ -1515,7 +1531,7 @@ mod tests {
     fn cards_follow_the_library() {
         let context = egui::Context::default();
         let mut library = library_with(&["Mine", "Other"]);
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         run_with(&context, &mut landing, &mut library, vec![]);
         let id = library.simulations()[0].id.clone();
         library.edit_details(&id, &Details::named("Renamed"));
@@ -1531,7 +1547,7 @@ mod tests {
     fn deleting_asks_first_and_escape_only_closes_the_question() {
         let context = egui::Context::default();
         let mut library = library_with(&["Mine"]);
-        let mut landing = LandingScreen::new(true);
+        let mut landing = LandingScreen::new(true, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         let secondary = PointerButton::Secondary;
         let primary = PointerButton::Primary;
@@ -1594,7 +1610,7 @@ mod tests {
     fn renaming_from_the_card_menu() {
         let context = egui::Context::default();
         let mut library = library_with(&["Mine"]);
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         click_text(
             &context,
@@ -1643,7 +1659,7 @@ mod tests {
     fn describing_from_the_card_menu_shows_the_description_instead_of_the_date() {
         let context = egui::Context::default();
         let mut library = library_with(&["Mine"]);
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         assert!(texts(&output)
             .iter()
@@ -1710,7 +1726,7 @@ mod tests {
         let mut future = b"neuronify".to_vec();
         future.extend_from_slice(&(crate::serialization::CONTAINER_VERSION + 1).to_le_bytes());
         library.create(Details::named("Future"), future);
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         assert!(text_position(&output, "Future").is_some());
         assert!(text_position(&output, "Needs a newer Neuronify").is_some());
@@ -1729,7 +1745,7 @@ mod tests {
             },
             newer.to_vec(),
         );
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         assert!(text_position(&output, "Grid cells").is_some());
         assert!(text_position(&output, &meta.description).is_some());
@@ -1757,7 +1773,7 @@ mod tests {
         let context = egui::Context::default();
         let names = ["One", "Two", "Three", "Four", "Five", "Six", "Seven"];
         let mut library = library_with(&names);
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         run_with(&context, &mut landing, &mut library, vec![]);
         let longest_date = NaiveDate::from_ymd_opt(2025, 12, 31)
             .unwrap()
@@ -1808,7 +1824,7 @@ mod tests {
     fn see_all_opens_the_whole_category_on_a_page_of_its_own() {
         let context = egui::Context::default();
         let mut library = Library::default();
-        let mut landing = LandingScreen::new(true);
+        let mut landing = LandingScreen::new(true, ExamplesShown::All);
         let category = EXAMPLE_CATEGORIES
             .iter()
             .position(|category| category.name == "Getting started")
@@ -1891,7 +1907,7 @@ mod tests {
     fn the_last_card_shows_the_next_example_and_opens_the_whole_category() {
         let context = egui::Context::default();
         let mut library = Library::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let category = EXAMPLE_CATEGORIES
             .iter()
             .position(|category| category.name == "Getting started")
@@ -1928,7 +1944,7 @@ mod tests {
     fn a_phone_shows_each_category_as_one_folder_after_your_simulations() {
         let context = egui::Context::default();
         let mut library = Library::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let output = run_on_a_phone(&context, &mut landing, &mut library);
         let yours = text_position(&output, YOUR_SIMULATIONS).unwrap();
         let examples = text_position(&output, EXAMPLES).unwrap();
@@ -1955,10 +1971,46 @@ mod tests {
     }
 
     #[test]
+    fn the_landing_holds_the_examples_it_should_show() {
+        for shown in [ExamplesShown::All, ExamplesShown::Vetted] {
+            let landing = LandingScreen::new(false, shown);
+            for (category, cards) in EXAMPLE_CATEGORIES.iter().zip(&landing.examples_by_category) {
+                let held: Vec<&str> = cards.iter().map(|card| card.example.name).collect();
+                let expected: Vec<&str> = category
+                    .examples
+                    .iter()
+                    .filter(|example| shown.includes(example))
+                    .map(|example| example.name)
+                    .collect();
+                assert_eq!(held, expected, "{}", category.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_category_without_examples_has_no_section_and_no_folder() {
+        let context = egui::Context::default();
+        let mut library = Library::default();
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
+        let category = EXAMPLE_CATEGORIES
+            .iter()
+            .position(|category| category.name == "Circuits")
+            .unwrap();
+        landing.examples_by_category[category].clear();
+        let (desktop, _) = run_with(&context, &mut landing, &mut library, vec![]);
+        let phone = run_on_a_phone(&context, &mut landing, &mut library);
+        for output in [desktop, phone] {
+            assert!(text_position(&output, "Circuits").is_none());
+            assert!(text_position(&output, "Neurons").is_some());
+            assert!(text_position(&output, "Inhibition").is_some());
+        }
+    }
+
+    #[test]
     fn on_a_phone_every_folder_starts_within_two_screens() {
         let context = egui::Context::default();
         let mut library = Library::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let output = run_on_a_phone(&context, &mut landing, &mut library);
         for category in EXAMPLE_CATEGORIES {
             let folder = text_position(&output, category.name).unwrap();
@@ -1970,7 +2022,7 @@ mod tests {
     fn tapping_a_folder_opens_its_category_and_back_returns_to_the_folders() {
         let context = egui::Context::default();
         let mut library = Library::default();
-        let mut landing = LandingScreen::new(false);
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let category = EXAMPLE_CATEGORIES
             .iter()
             .find(|category| category.name == "Memory")

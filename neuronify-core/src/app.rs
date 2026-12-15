@@ -6,7 +6,7 @@ use crate::camera;
 use crate::components::{Milliseconds, NeuronType, Position};
 use crate::constants::{DEFAULT_SPEED, PHYSICS_STEPS_PER_SECOND, SIMULATION_STEPS_PER_SECOND};
 use crate::editor::{Editor, Pan, Targets};
-use crate::examples::{self, Example};
+use crate::examples::{self, Example, ExamplesShown};
 use crate::feedback::{self, Feedback, Pointer};
 use crate::fire_hint::FireHint;
 use crate::frame_clock::{FrameClock, StepClock};
@@ -301,7 +301,8 @@ impl Neuronify {
         let opened = file_from_command_line();
         let mut neuronify = Neuronify {
             tapped_background: false,
-            landing: (!matches!(opened, Some(Ok(_)))).then(|| LandingScreen::new(false)),
+            landing: (!matches!(opened, Some(Ok(_))))
+                .then(|| LandingScreen::new(false, ExamplesShown::in_this_build())),
             about: None,
             report: None,
             version,
@@ -694,7 +695,7 @@ impl Neuronify {
 
     fn show_landing(&mut self) {
         self.save_edits();
-        self.landing = Some(LandingScreen::new(true));
+        self.landing = Some(LandingScreen::new(true, ExamplesShown::in_this_build()));
     }
 
     fn open_world(
