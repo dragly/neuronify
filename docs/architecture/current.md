@@ -267,6 +267,7 @@ The bundled examples are save files written by the programs in `neuronify-core/g
 Each one in `examples` is marked `Vetted` or `Unvetted`.
 With the `vetted-examples` feature, the landing screen leaves the unvetted ones out,
 but links and `?file=` still open them.
+The release builds and the snap turn it on, and the test link on GitHub Pages leaves it off.
 A landing card opens its file again, so nothing carries over from its preview.
 A note's `Link` opens another example,
 and a Neuronify 1 tutorial's next link opens the file beside it.

@@ -18,6 +18,7 @@ jobs:
       - uses: ./.github/actions/build-web
         with:
           dist: package/neuronify
+          features: vetted-examples
       - name: Package
         working-directory: package
         run: |
@@ -41,7 +42,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev
       - name: Build
-        run: cargo build --release --locked -p neuronify
+        run: cargo build --release --locked -p neuronify --features vetted-examples
       - name: Package
         run: |
           mkdir -p package/neuronify
@@ -62,7 +63,7 @@ jobs:
         with:
           toolchain: stable
       - name: Build
-        run: cargo build --release --locked -p neuronify
+        run: cargo build --release --locked -p neuronify --features vetted-examples
       - name: Package
         shell: pwsh
         run: |
@@ -85,8 +86,8 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: Build
         run: |
-          cargo build --release --locked -p neuronify --target aarch64-apple-darwin
-          cargo build --release --locked -p neuronify --target x86_64-apple-darwin
+          cargo build --release --locked -p neuronify --features vetted-examples --target aarch64-apple-darwin
+          cargo build --release --locked -p neuronify --features vetted-examples --target x86_64-apple-darwin
       - name: Package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' neuronify/Cargo.toml)
