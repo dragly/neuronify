@@ -1,6 +1,6 @@
 use hecs::World;
 
-use crate::serialization::LoadError;
+use crate::serialization::{LoadError, SavedWorld};
 
 pub enum Contents {
     Saved {
@@ -31,10 +31,14 @@ impl Example {
         }
     }
 
-    pub fn spawn(&self) -> Result<World, LoadError> {
+    pub fn open(&self) -> Result<SavedWorld, LoadError> {
         match self.contents {
-            Contents::Saved { bytes, .. } => Ok(crate::serialization::load(bytes)?.world),
+            Contents::Saved { bytes, .. } => crate::serialization::load(bytes),
         }
+    }
+
+    pub fn spawn(&self) -> Result<World, LoadError> {
+        Ok(self.open()?.world)
     }
 }
 
@@ -282,6 +286,12 @@ mod tests {
     fn examples_are_found_by_their_file() {
         assert_eq!(find("bursting.neuronify").unwrap().name, "Bursting");
         assert!(find("missing.nfy").is_none());
+    }
+
+    #[test]
+    fn examples_open_at_the_speed_in_their_file() {
+        let speed = |file: &str| find(file).unwrap().open().unwrap().speed;
+        assert_eq!(speed("labs/compass.neuronify"), 8.0);
     }
 
     #[test]

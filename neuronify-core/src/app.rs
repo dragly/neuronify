@@ -420,11 +420,11 @@ impl Neuronify {
             }
             return;
         };
-        match example.spawn() {
-            Ok(world) => self.open_world(
-                world,
-                Milliseconds::ZERO,
-                DEFAULT_SPEED,
+        match example.open() {
+            Ok(saved) => self.open_world(
+                saved.world,
+                saved.time,
+                saved.speed,
                 Autosave::copy_of_example(example),
             ),
             Err(error) => self.file_error = Some(FileError::load(error)),
@@ -1019,10 +1019,10 @@ impl visula::Simulation for Neuronify {
         }
         if let Some(landing) = &mut self.landing {
             match landing.show(context, self.theme, &mut self.library) {
-                Some(LandingChoice::Example { example, world }) => self.open_world(
-                    *world,
-                    Milliseconds::ZERO,
-                    DEFAULT_SPEED,
+                Some(LandingChoice::Example { example, saved }) => self.open_world(
+                    saved.world,
+                    saved.time,
+                    saved.speed,
                     Autosave::copy_of_example(example),
                 ),
                 Some(LandingChoice::Saved {
