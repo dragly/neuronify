@@ -37,22 +37,22 @@ pub fn canvases() -> Vec<(&'static str, World, f64)> {
         ("3_push_and_pull.neuronify", push_and_pull(), DEFAULT_SPEED),
         ("4_choosing.neuronify", choosing(), DEFAULT_SPEED),
         (
-            "5_sharpening_edges.neuronify",
-            sharpening_edges(),
-            DEFAULT_SPEED,
-        ),
-        (
-            "6_keeping_a_rhythm.neuronify",
+            "5_keeping_a_rhythm.neuronify",
             keeping_a_rhythm(),
             DEFAULT_SPEED,
         ),
-        ("7_axons.neuronify", axons(), DEFAULT_SPEED),
-        ("8_myelin.neuronify", myelin(), MYELINATION_SPEED),
-        ("9_dendrites.neuronify", dendrites(), DEFAULT_SPEED),
-        ("10_coincidence.neuronify", coincidence(), DEFAULT_SPEED),
+        ("6_axons.neuronify", axons(), DEFAULT_SPEED),
+        ("7_myelin.neuronify", myelin(), MYELINATION_SPEED),
+        ("8_dendrites.neuronify", dendrites(), DEFAULT_SPEED),
+        ("9_coincidence.neuronify", coincidence(), DEFAULT_SPEED),
         (
-            "11_inhibition_on_a_branch.neuronify",
+            "10_inhibition_on_a_branch.neuronify",
             inhibition_on_a_branch(),
+            DEFAULT_SPEED,
+        ),
+        (
+            "11_sharpening_edges.neuronify",
+            sharpening_edges(),
             DEFAULT_SPEED,
         ),
     ];
@@ -446,7 +446,7 @@ fn choosing() -> World {
          its inhibitory neuron will pull the other side down. \
          This is called reciprocal inhibition.",
     );
-    canvas.next("Sharpening edges", "tutorial/5_sharpening_edges.neuronify");
+    canvas.next("Keeping a rhythm", "tutorial/5_keeping_a_rhythm.neuronify");
     canvas.world
 }
 
@@ -508,7 +508,7 @@ fn sharpening_edges() -> World {
     canvas.text(
         "This sideways pull is called lateral inhibition and is found in for instance the retina.",
     );
-    canvas.next("Keeping a rhythm", "tutorial/6_keeping_a_rhythm.neuronify");
+    canvas.link("More examples ›", "examples");
     canvas.world
 }
 
@@ -532,7 +532,7 @@ fn keeping_a_rhythm() -> World {
          Then press the touch sensor.",
     );
     canvas.text("A loop is one of the simplest ways a brain keeps something going.");
-    canvas.next("Axons", "tutorial/7_axons.neuronify");
+    canvas.next("Axons", "tutorial/6_axons.neuronify");
     canvas.world
 }
 
@@ -558,7 +558,7 @@ fn axons() -> World {
         "Press the touch sensor to see how the action potentials travel along each axon. \
          See how the distance affects the timing.",
     );
-    canvas.next("Myelination", "tutorial/8_myelin.neuronify");
+    canvas.next("Myelination", "tutorial/7_myelin.neuronify");
     canvas.world
 }
 
@@ -580,7 +580,7 @@ fn myelin() -> World {
         "Press the touch sensor. The two axons are the same length, \
          but the spike on the myelinated one reaches its neuron first.",
     );
-    canvas.next("Dendrites", "tutorial/9_dendrites.neuronify");
+    canvas.next("Dendrites", "tutorial/8_dendrites.neuronify");
     canvas.world
 }
 
@@ -604,7 +604,7 @@ fn dendrites() -> World {
          Now press the touch sensor: the spike travels from the axon to the dendrites, \
          runs to the cell body and makes it fire.",
     );
-    canvas.next("Coincidence", "tutorial/10_coincidence.neuronify");
+    canvas.next("Coincidence", "tutorial/9_coincidence.neuronify");
     canvas.world
 }
 
@@ -645,7 +645,7 @@ fn coincidence() -> World {
     );
     canvas.next(
         "Inhibition on a branch",
-        "tutorial/11_inhibition_on_a_branch.neuronify",
+        "tutorial/10_inhibition_on_a_branch.neuronify",
     );
     canvas.world
 }

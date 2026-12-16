@@ -6,7 +6,7 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use neuronify_core::dendrites::compartment_tree;
 use neuronify_core::elements::{spawn_cable, spawn_compartment, spawn_ending, spawn_synapse};
-use neuronify_core::examples::{find, EXAMPLE_CATEGORIES};
+use neuronify_core::examples::{find, Vetting, EXAMPLE_CATEGORIES};
 use neuronify_core::note::{Annotation, Link, NoteSize};
 use neuronify_core::rendering::canvas_bounds;
 use neuronify_core::simulation::model::prepare;
@@ -138,23 +138,44 @@ fn tutorial() -> Vec<&'static str> {
         .collect()
 }
 
+fn tutorial_marked(vetting: Vetting) -> Vec<&'static str> {
+    EXAMPLE_CATEGORIES[0]
+        .examples
+        .iter()
+        .filter(|example| example.vetting == vetting)
+        .map(|example| example.file())
+        .collect()
+}
+
+fn only_link(file: &str) -> String {
+    let canvas = Canvas::open(file);
+    let links: Vec<String> = canvas
+        .world
+        .query::<&Link>()
+        .iter()
+        .map(|link| link.example.clone())
+        .collect();
+    assert_eq!(links.len(), 1, "{file}");
+    links[0].clone()
+}
+
 #[test]
-fn each_canvas_links_to_the_next_and_the_last_to_the_examples() {
-    let files = tutorial();
-    assert_eq!(files.len(), 11);
+fn each_vetted_canvas_links_to_the_next_and_the_last_to_the_examples() {
+    let files = tutorial_marked(Vetting::Vetted);
+    assert_eq!(files.len(), 10);
     for (index, file) in files.iter().enumerate() {
-        let canvas = Canvas::open(file);
-        let links: Vec<String> = canvas
-            .world
-            .query::<&Link>()
-            .iter()
-            .map(|link| link.example.clone())
-            .collect();
-        assert_eq!(links.len(), 1, "{file}");
+        let link = only_link(file);
         match files.get(index + 1) {
-            Some(next) => assert_eq!(links[0], *next),
-            None => assert!(find(&links[0]).is_none()),
+            Some(next) => assert_eq!(link, *next),
+            None => assert!(find(&link).is_none()),
         }
+    }
+}
+
+#[test]
+fn unvetted_canvases_link_to_the_examples() {
+    for file in tutorial_marked(Vetting::Unvetted) {
+        assert!(find(&only_link(file)).is_none(), "{file}");
     }
 }
 
@@ -352,7 +373,7 @@ fn detector_counts(canvas: &mut Canvas, seconds: f64) -> Vec<usize> {
 
 #[test]
 fn sideways_pull_makes_the_edge_stand_out() {
-    let mut canvas = Canvas::open("tutorial/5_sharpening_edges.neuronify");
+    let mut canvas = Canvas::open("tutorial/11_sharpening_edges.neuronify");
     let with_pull = detector_counts(&mut canvas, 20.0);
     assert!(with_pull[2] > with_pull[1]);
     assert!(with_pull[0] < with_pull[2] && with_pull[5] <= with_pull[4] + 1);
@@ -374,7 +395,7 @@ fn sideways_pull_makes_the_edge_stand_out() {
 
 #[test]
 fn closing_the_ring_keeps_the_beat() {
-    let mut canvas = Canvas::open("tutorial/6_keeping_a_rhythm.neuronify");
+    let mut canvas = Canvas::open("tutorial/5_keeping_a_rhythm.neuronify");
     let ring = canvas.neurons(NeuronType::Excitatory);
     let hand = canvas.hands()[0];
     canvas.press(hand);
@@ -397,7 +418,7 @@ fn closing_the_ring_keeps_the_beat() {
 }
 
 fn the_spike_reaches_the_near_neuron_before_the_far_one(preparation: Preparation) {
-    let mut canvas = Canvas::prepared("tutorial/7_axons.neuronify", preparation);
+    let mut canvas = Canvas::prepared("tutorial/6_axons.neuronify", preparation);
     let mut neurons = canvas.neurons(NeuronType::Excitatory);
     neurons.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
     let (near, far) = (neurons[1].0, neurons[2].0);
@@ -427,7 +448,7 @@ fn axon_length(world: &World, from: Entity, to: Entity) -> f32 {
 }
 
 fn the_spike_on_the_myelinated_axon_arrives_first(preparation: Preparation) {
-    let mut canvas = Canvas::prepared("tutorial/8_myelin.neuronify", preparation);
+    let mut canvas = Canvas::prepared("tutorial/7_myelin.neuronify", preparation);
     let neurons = canvas.neurons(NeuronType::Excitatory);
     let (sender, plain, myelinated) = (neurons[0].0, neurons[1].0, neurons[2].0);
     let lengths = [plain, myelinated].map(|target| axon_length(&canvas.world, sender, target));
@@ -445,7 +466,7 @@ fn the_spike_on_the_myelinated_axon_arrives_first(preparation: Preparation) {
 }
 
 fn an_axon_grown_onto_a_branch_fires_the_neuron(preparation: Preparation) {
-    let mut canvas = Canvas::prepared("tutorial/9_dendrites.neuronify", preparation);
+    let mut canvas = Canvas::prepared("tutorial/8_dendrites.neuronify", preparation);
     let mut neurons = canvas.neurons(NeuronType::Excitatory);
     neurons.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
     let (sender, receiver) = (neurons[0].0, neurons[1].0);
@@ -490,7 +511,7 @@ fn an_axon_grown_onto_a_branch_fires_the_neuron(preparation: Preparation) {
 }
 
 fn weak_endings_fire_the_neuron_only_together(preparation: Preparation) {
-    let mut canvas = Canvas::prepared("tutorial/10_coincidence.neuronify", preparation);
+    let mut canvas = Canvas::prepared("tutorial/9_coincidence.neuronify", preparation);
     let mut neurons = canvas.neurons(NeuronType::Excitatory);
     neurons.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
     let receiver = neurons.last().unwrap().0;
@@ -517,7 +538,7 @@ fn weak_endings_fire_the_neuron_only_together(preparation: Preparation) {
 }
 
 fn the_red_axon_blocks_the_top_input_and_lets_the_bottom_one_through(preparation: Preparation) {
-    let mut canvas = Canvas::prepared("tutorial/11_inhibition_on_a_branch.neuronify", preparation);
+    let mut canvas = Canvas::prepared("tutorial/10_inhibition_on_a_branch.neuronify", preparation);
     let mut neurons = canvas.neurons(NeuronType::Excitatory);
     neurons.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
     let receiver = neurons.last().unwrap().0;
@@ -543,7 +564,7 @@ fn the_red_axon_blocks_the_top_input_and_lets_the_bottom_one_through(preparation
 }
 
 fn the_top_spike_runs_down_to_the_red_ending_and_stops_there(preparation: Preparation) {
-    let mut canvas = Canvas::prepared("tutorial/11_inhibition_on_a_branch.neuronify", preparation);
+    let mut canvas = Canvas::prepared("tutorial/10_inhibition_on_a_branch.neuronify", preparation);
     let mut neurons = canvas.neurons(NeuronType::Excitatory);
     neurons.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
     let receiver = neurons.last().unwrap().0;

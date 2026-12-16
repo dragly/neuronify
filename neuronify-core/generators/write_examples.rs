@@ -489,7 +489,7 @@ pub fn summation() -> World {
 pub fn reverberation() -> World {
     let mut sheet = Sheet::new();
     sheet.text(
-        "These four neurons form a loop, as in tutorial 6, but the one on the left adapts. \
+        "These four neurons form a loop, as in tutorial 5, but the one on the left adapts. \
          Press the touch sensor to send a spike around the loop.",
     );
     let middle = sheet.row(10.0);
