@@ -22,7 +22,7 @@ use crate::gui::text_field::{show_keyboard_on_tap, Lines};
 use crate::library::{Library, SavedSimulation};
 use crate::links;
 use crate::rendering::Theme;
-use crate::serialization::{Damage, Details, LoadError};
+use crate::serialization::{Damage, Details, LoadError, SavedWorld};
 use dialogs::Dialogs;
 use preview::Preview;
 
@@ -111,7 +111,7 @@ pub enum LandingChoice {
     },
     Example {
         example: &'static Example,
-        world: Box<World>,
+        saved: Box<SavedWorld>,
     },
     BackToSimulation,
     About,
@@ -339,13 +339,13 @@ impl LandingScreen {
             }
             Picked::Card(Card::Example { category, index }) => {
                 let example = self.examples_by_category[category][index].example;
-                let world = example
-                    .spawn()
+                let saved = example
+                    .open()
                     .map_err(|e| log::error!("Could not load {}: {e}", example.name))
                     .ok()?;
                 Some(LandingChoice::Example {
                     example,
-                    world: Box::new(world),
+                    saved: Box::new(saved),
                 })
             }
             Picked::BackToSimulation => Some(LandingChoice::BackToSimulation),
@@ -1295,13 +1295,15 @@ mod tests {
         );
         let (_, choice) = run(&context, &mut landing, vec![click(false)]);
 
-        let Some(LandingChoice::Example { example, world }) = choice else {
+        let Some(LandingChoice::Example { example, saved }) = choice else {
             panic!("clicking the card did not open an example");
         };
-        assert_eq!(world.query::<(Entity, &LeakyNeuron)>().iter().count(), 2);
+        let neurons = saved.world.query::<(Entity, &LeakyNeuron)>().iter().count();
+        assert_eq!(neurons, 2);
+        let in_file = example.open().unwrap();
         assert_eq!(
-            as_saved(&world, Milliseconds::ZERO, SAVED_SPEED),
-            as_saved(&example.spawn().unwrap(), Milliseconds::ZERO, SAVED_SPEED),
+            as_saved(&saved.world, saved.time, saved.speed),
+            as_saved(&in_file.world, in_file.time, in_file.speed),
             "the example did not open as its file has it"
         );
     }
