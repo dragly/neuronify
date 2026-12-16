@@ -291,6 +291,7 @@ mod tests {
     #[test]
     fn examples_open_at_the_speed_in_their_file() {
         let speed = |file: &str| find(file).unwrap().open().unwrap().speed;
+        assert_eq!(speed("tutorial/8_myelin.neuronify"), 1.0);
         assert_eq!(speed("labs/compass.neuronify"), 8.0);
     }
 
