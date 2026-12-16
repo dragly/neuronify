@@ -2,16 +2,20 @@
 #[path = "../generators/write_examples.rs"]
 mod write_examples;
 
+use std::collections::HashSet;
 use std::f64::consts::FRAC_PI_2;
 
 use glam::Vec3;
 use hecs::{Entity, World};
-use neuronify_core::constants::{DEFAULT_SPEED, DT, SIMULATION_STEPS_PER_SECOND};
+use neuronify_core::constants::{
+    DEFAULT_SPEED, DT, PHYSICS_STEPS_PER_SECOND, SIMULATION_STEPS_PER_SECOND,
+};
+use neuronify_core::examples::EXAMPLE_CATEGORIES;
 use neuronify_core::measurement::voltmeter::VoltageSeries;
 use neuronify_core::note::NoteSize;
 use neuronify_core::rendering::canvas_bounds;
 use neuronify_core::simulation::model::prepare;
-use neuronify_core::simulation::{fire_nearby, step_simulation, Engine};
+use neuronify_core::simulation::{fire_nearby, step_physics, step_simulation, Engine};
 use neuronify_core::stimuli::touch_sensor::TouchSensor;
 use neuronify_core::stimuli::visual_input::VisualInput;
 use neuronify_core::stimuli::CurrentClamp;
@@ -21,6 +25,7 @@ use neuronify_core::{
 };
 
 const PHONE_WIDTH: f32 = 27.0;
+const SETTLING_TOLERANCE: f32 = 0.01;
 
 fn on_screen(seconds: f64) -> Milliseconds {
     let steps = Seconds(seconds) * DEFAULT_SPEED * SIMULATION_STEPS_PER_SECOND;
@@ -546,9 +551,18 @@ fn each_example_fits_an_upright_phone() {
 
 #[test]
 fn the_bundled_example_files_match_their_generators() {
-    for (file, world) in write_examples::examples() {
+    for (file, mut world) in write_examples::examples() {
         let path = format!("{}/examples/{file}", env!("CARGO_MANIFEST_DIR"));
         let bundled = std::fs::read(path).unwrap();
+        let settled = neuronify_core::serialization::load(&bundled).unwrap().world;
+        for (entity, position) in world.query_mut::<(Entity, &mut Position)>() {
+            let bundled = settled.get::<&Position>(entity).unwrap().position;
+            assert!(
+                position.position.distance(bundled) < SETTLING_TOLERANCE,
+                "{file} is out of date"
+            );
+            position.position = bundled;
+        }
         let written = neuronify_core::serialization::save(
             &world,
             Milliseconds::ZERO,
@@ -557,5 +571,27 @@ fn the_bundled_example_files_match_their_generators() {
         )
         .unwrap();
         assert_eq!(bundled, written, "{file} is out of date");
+    }
+}
+
+#[test]
+fn every_bundled_example_opens_with_its_axons_and_dendrites_at_rest() {
+    for example in EXAMPLE_CATEGORIES.iter().flat_map(|c| c.examples) {
+        let mut world = example.spawn().unwrap();
+        let opened: Vec<(Entity, Vec3)> = world
+            .query::<(Entity, &Position)>()
+            .iter()
+            .map(|(entity, position)| (entity, position.position))
+            .collect();
+        let steps = Seconds(5.0) * PHYSICS_STEPS_PER_SECOND;
+        step_physics(&mut world, steps as u32, &HashSet::new());
+        for (entity, before) in opened {
+            let moved = world
+                .get::<&Position>(entity)
+                .unwrap()
+                .position
+                .distance(before);
+            assert!(moved < 0.1, "{} moves {moved}", example.file());
+        }
     }
 }

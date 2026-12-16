@@ -22,6 +22,7 @@ use neuronify_core::{
 const STEPS_PER_SECOND: f64 = DEFAULT_SPEED * SIMULATION_STEPS_PER_SECOND.0;
 const SIMULATED_PER_REAL_SECOND: Milliseconds = Milliseconds(STEPS_PER_SECOND * DT.0);
 const PHONE_WIDTH: f32 = 27.0;
+const SETTLING_TOLERANCE: f32 = 0.01;
 
 struct Canvas {
     world: World,
@@ -649,9 +650,18 @@ with_either_channels!(
 
 #[test]
 fn the_bundled_tutorial_files_match_their_generator() {
-    for (file, world) in write_tutorial::canvases() {
+    for (file, mut world) in write_tutorial::canvases() {
         let path = format!("{}/examples/tutorial/{file}", env!("CARGO_MANIFEST_DIR"));
         let bundled = std::fs::read(path).unwrap();
+        let settled = neuronify_core::serialization::load(&bundled).unwrap().world;
+        for (entity, position) in world.query_mut::<(Entity, &mut Position)>() {
+            let bundled = settled.get::<&Position>(entity).unwrap().position;
+            assert!(
+                position.position.distance(bundled) < SETTLING_TOLERANCE,
+                "{file} is out of date"
+            );
+            position.position = bundled;
+        }
         let written = neuronify_core::serialization::save(
             &world,
             Milliseconds::ZERO,

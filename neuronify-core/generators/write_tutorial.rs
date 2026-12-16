@@ -10,6 +10,7 @@ use neuronify_core::measurement::Meter;
 use neuronify_core::note::drawing::{NOTE_FONT_DATA, NOTE_MARGIN, NOTE_TEXT_HEIGHT};
 use neuronify_core::note::{Annotation, Link, NoteSize};
 use neuronify_core::serialization;
+use neuronify_core::simulation::settle_physics;
 use neuronify_core::stimuli::{CurrentClamp, Stimulus};
 use neuronify_core::{
     Connection, CurrentSynapse, MeterSize, Milliseconds, Millivolts, Nanoamperes, NeuronDisplay,
@@ -32,7 +33,7 @@ fn choose_in(tool: Tool, group: ToolGroup) -> String {
 }
 
 pub fn canvases() -> Vec<(&'static str, World)> {
-    vec![
+    let mut canvases = vec![
         ("1_spikes.neuronify", spikes()),
         ("2_leaks.neuronify", leaks()),
         ("3_push_and_pull.neuronify", push_and_pull()),
@@ -47,7 +48,11 @@ pub fn canvases() -> Vec<(&'static str, World)> {
             "11_inhibition_on_a_branch.neuronify",
             inhibition_on_a_branch(),
         ),
-    ]
+    ];
+    for (_, world) in &mut canvases {
+        settle_physics(world);
+    }
+    canvases
 }
 
 fn main() {
