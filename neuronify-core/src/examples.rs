@@ -123,7 +123,7 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 name: "5. Sharpening edges",
                 description: "Neighbors pull on each other and make an edge stand out.",
                 contents: saved!("tutorial/5_sharpening_edges.neuronify"),
-                vetting: Vetting::Vetted,
+                vetting: Vetting::Unvetted,
             },
             Example {
                 name: "6. Keeping a rhythm",
@@ -256,14 +256,14 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 description: "Neighbors hold each other back, \
                     so the strongest touch stands out clearly.",
                 contents: saved!("lateral_inhibition.neuronify"),
-                vetting: Vetting::Vetted,
+                vetting: Vetting::Unvetted,
             },
             Example {
                 name: "Adaptive inhibition",
                 description: "An inhibitory neuron adapts, \
                     and the neuron it holds back fires more and more.",
                 contents: saved!("adaptive_inhibition.neuronify"),
-                vetting: Vetting::Vetted,
+                vetting: Vetting::Unvetted,
             },
         ],
     },
@@ -302,28 +302,28 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 description: "Press a touch sensor and a bump of activity forms on the ring \
                     and stays after you let go. Press another to move it.",
                 contents: saved!("labs/ring_attractor.neuronify"),
-                vetting: Vetting::Vetted,
+                vetting: Vetting::Unvetted,
             },
             Example {
                 name: "Ring attractor with noise",
                 description: "Random input keeps every cell flickering, \
                     but a bump you start still holds its place.",
                 contents: saved!("labs/ring_attractor_noise.neuronify"),
-                vetting: Vetting::Vetted,
+                vetting: Vetting::Unvetted,
             },
             Example {
                 name: "Hopfield network",
                 description: "Press two neurons of a letter, \
                     and the grid fills in the rest of the letter from memory.",
                 contents: saved!("labs/hopfield.neuronify"),
-                vetting: Vetting::Vetted,
+                vetting: Vetting::Unvetted,
             },
             Example {
                 name: "Hopfield network, overloaded",
                 description: "The same grid with five letters stored. \
                     Cues now land on other letters or on blends that were never stored.",
                 contents: saved!("labs/hopfield_overloaded.neuronify"),
-                vetting: Vetting::Vetted,
+                vetting: Vetting::Unvetted,
             },
         ],
     },
@@ -334,7 +334,7 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
             description: "Start a bump with a touch sensor, then raise a turn current. \
                 The bump runs round the ring and stays where it is when you turn the current off.",
             contents: saved!("labs/compass.neuronify"),
-            vetting: Vetting::Vetted,
+            vetting: Vetting::Unvetted,
         }],
     },
 ];
