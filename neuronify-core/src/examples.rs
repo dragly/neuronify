@@ -120,46 +120,46 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 vetting: Vetting::Vetted,
             },
             Example {
-                name: "5. Sharpening edges",
-                description: "Neighbors pull on each other and make an edge stand out.",
-                contents: saved!("tutorial/5_sharpening_edges.neuronify"),
-                vetting: Vetting::Unvetted,
-            },
-            Example {
-                name: "6. Keeping a rhythm",
+                name: "5. Keeping a rhythm",
                 description: "Close a loop of neurons and it keeps a beat on its own.",
-                contents: saved!("tutorial/6_keeping_a_rhythm.neuronify"),
+                contents: saved!("tutorial/5_keeping_a_rhythm.neuronify"),
                 vetting: Vetting::Vetted,
             },
             Example {
-                name: "7. Axons",
+                name: "6. Axons",
                 description: "Spikes travel as action potentials along axons in real neurons.",
-                contents: saved!("tutorial/7_axons.neuronify"),
+                contents: saved!("tutorial/6_axons.neuronify"),
                 vetting: Vetting::Vetted,
             },
             Example {
-                name: "8. Myelination",
+                name: "7. Myelination",
                 description: "Wrapping an axon in myelin makes spikes travel faster along it.",
-                contents: saved!("tutorial/8_myelin.neuronify"),
+                contents: saved!("tutorial/7_myelin.neuronify"),
                 vetting: Vetting::Vetted,
             },
             Example {
-                name: "9. Dendrites",
+                name: "8. Dendrites",
                 description: "Axons can be connected to dendrites with synaptic connections.",
-                contents: saved!("tutorial/9_dendrites.neuronify"),
+                contents: saved!("tutorial/8_dendrites.neuronify"),
                 vetting: Vetting::Vetted,
             },
             Example {
-                name: "10. Coincidence",
+                name: "9. Coincidence",
                 description: "Weak inputs make a neuron fire only when they arrive together.",
-                contents: saved!("tutorial/10_coincidence.neuronify"),
+                contents: saved!("tutorial/9_coincidence.neuronify"),
                 vetting: Vetting::Vetted,
             },
             Example {
-                name: "11. Inhibition on a branch",
+                name: "10. Inhibition on a branch",
                 description: "Inhibition on a dendrite silences only the inputs beyond it.",
-                contents: saved!("tutorial/11_inhibition_on_a_branch.neuronify"),
+                contents: saved!("tutorial/10_inhibition_on_a_branch.neuronify"),
                 vetting: Vetting::Vetted,
+            },
+            Example {
+                name: "11. Sharpening edges",
+                description: "Neighbors pull on each other and make an edge stand out.",
+                contents: saved!("tutorial/11_sharpening_edges.neuronify"),
+                vetting: Vetting::Unvetted,
             },
         ],
     },
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn examples_open_at_the_speed_in_their_file() {
         let speed = |file: &str| find(file).unwrap().open().unwrap().speed;
-        assert_eq!(speed("tutorial/8_myelin.neuronify"), 1.0);
+        assert_eq!(speed("tutorial/7_myelin.neuronify"), 1.0);
         assert_eq!(speed("labs/compass.neuronify"), 8.0);
     }
 
