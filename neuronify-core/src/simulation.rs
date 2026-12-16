@@ -13,11 +13,16 @@ pub use stimulation::{fire_nearby, touch_sensor_near, touched, Touch};
 
 use std::collections::HashSet;
 
+use glam::Vec3;
 use hecs::{Entity, World};
-use neuronify_engine::units::Milliseconds;
+use neuronify_engine::units::{Milliseconds, Seconds};
 
+use crate::components::{Position, SpatialDynamics};
 use crate::constants::*;
 use crate::measurement;
+
+const LONGEST_SETTLING: Seconds = Seconds(600.0);
+const REST_DISTANCE: f32 = 0.004;
 
 pub fn step_simulation(
     world: &mut World,
@@ -43,4 +48,34 @@ pub fn step_physics(world: &mut World, steps: u32, held: &HashSet<Entity>) {
         apply_spatial_forces(world, held);
         integrate_motion(world, PHYSICS_DT, held);
     }
+}
+
+pub fn settle_physics(world: &mut World) {
+    for _ in 0..LONGEST_SETTLING.0 as usize {
+        let before = moving_positions(world);
+        step_physics(
+            world,
+            (Seconds(1.0) * PHYSICS_STEPS_PER_SECOND) as u32,
+            &HashSet::new(),
+        );
+        let at_rest = moving_positions(world)
+            .iter()
+            .zip(&before)
+            .all(|(now, before)| now.distance(*before) < REST_DISTANCE);
+        if at_rest {
+            break;
+        }
+    }
+    for dynamics in world.query_mut::<&mut SpatialDynamics>() {
+        *dynamics = SpatialDynamics::default();
+    }
+}
+
+fn moving_positions(world: &World) -> Vec<Vec3> {
+    world
+        .query::<&Position>()
+        .with::<&SpatialDynamics>()
+        .iter()
+        .map(|position| position.position)
+        .collect()
 }

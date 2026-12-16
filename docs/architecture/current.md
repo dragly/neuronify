@@ -229,6 +229,8 @@ damps the velocity and keeps everything above y = 0.
 Only compartments have `SpatialDynamics`, so somas and other elements push but don't move.
 Compartments being drawn are held still,
 and dragging a neuron moves its compartments directly (`editor/drag.rs`).
+The bundled examples and tutorials are saved after `settle_physics`,
+which steps the physics until nothing moves.
 
 ## How files are saved and loaded
 

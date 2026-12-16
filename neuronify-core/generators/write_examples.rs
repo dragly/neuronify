@@ -11,6 +11,7 @@ use neuronify_core::measurement::Meter;
 use neuronify_core::note::drawing::{NOTE_FONT_DATA, NOTE_MARGIN, NOTE_TEXT_HEIGHT};
 use neuronify_core::note::{Annotation, NoteSize};
 use neuronify_core::simulation::model::prepare;
+use neuronify_core::simulation::settle_physics;
 use neuronify_core::stimuli::poisson_generator::PoissonGenerator;
 use neuronify_core::stimuli::receptive_field::{ReceptiveField, ReceptiveFieldCell};
 use neuronify_core::stimuli::regular_spike_generator::RegularSpikeGenerator;
@@ -770,6 +771,9 @@ pub fn examples() -> Vec<(&'static str, World)> {
         ("adaptive_inhibition.neuronify", adaptive_inhibition()),
     ];
     examples.extend(sheets());
+    for (_, world) in &mut examples {
+        settle_physics(world);
+    }
     examples
 }
 
