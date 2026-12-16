@@ -650,7 +650,7 @@ with_either_channels!(
 
 #[test]
 fn the_bundled_tutorial_files_match_their_generator() {
-    for (file, mut world) in write_tutorial::canvases() {
+    for (file, mut world, speed) in write_tutorial::canvases() {
         let path = format!("{}/examples/tutorial/{file}", env!("CARGO_MANIFEST_DIR"));
         let bundled = std::fs::read(path).unwrap();
         let settled = neuronify_core::serialization::load(&bundled).unwrap().world;
@@ -665,7 +665,7 @@ fn the_bundled_tutorial_files_match_their_generator() {
         let written = neuronify_core::serialization::save(
             &world,
             Milliseconds::ZERO,
-            neuronify_core::DEFAULT_SPEED,
+            speed,
             &neuronify_core::serialization::Meta::default(),
         )
         .unwrap();

@@ -23,6 +23,7 @@ const CURRENT_DRAWN_AT_FULL_STRENGTH: Nanoamperes = Nanoamperes(6.0);
 const WIDTH: f32 = 24.0;
 const GAP: f32 = 1.2;
 const LINK_HEIGHT: f32 = 2.0;
+const MYELINATION_SPEED: f64 = 1.0;
 
 fn choose(tool: Tool) -> String {
     format!("Choose {}", tool.name())
@@ -32,24 +33,33 @@ fn choose_in(tool: Tool, group: ToolGroup) -> String {
     format!("Choose {} under {}", tool.name(), group.label())
 }
 
-pub fn canvases() -> Vec<(&'static str, World)> {
+pub fn canvases() -> Vec<(&'static str, World, f64)> {
     let mut canvases = vec![
-        ("1_spikes.neuronify", spikes()),
-        ("2_leaks.neuronify", leaks()),
-        ("3_push_and_pull.neuronify", push_and_pull()),
-        ("4_choosing.neuronify", choosing()),
-        ("5_sharpening_edges.neuronify", sharpening_edges()),
-        ("6_keeping_a_rhythm.neuronify", keeping_a_rhythm()),
-        ("7_axons.neuronify", axons()),
-        ("8_myelin.neuronify", myelin()),
-        ("9_dendrites.neuronify", dendrites()),
-        ("10_coincidence.neuronify", coincidence()),
+        ("1_spikes.neuronify", spikes(), DEFAULT_SPEED),
+        ("2_leaks.neuronify", leaks(), DEFAULT_SPEED),
+        ("3_push_and_pull.neuronify", push_and_pull(), DEFAULT_SPEED),
+        ("4_choosing.neuronify", choosing(), DEFAULT_SPEED),
+        (
+            "5_sharpening_edges.neuronify",
+            sharpening_edges(),
+            DEFAULT_SPEED,
+        ),
+        (
+            "6_keeping_a_rhythm.neuronify",
+            keeping_a_rhythm(),
+            DEFAULT_SPEED,
+        ),
+        ("7_axons.neuronify", axons(), DEFAULT_SPEED),
+        ("8_myelin.neuronify", myelin(), MYELINATION_SPEED),
+        ("9_dendrites.neuronify", dendrites(), DEFAULT_SPEED),
+        ("10_coincidence.neuronify", coincidence(), DEFAULT_SPEED),
         (
             "11_inhibition_on_a_branch.neuronify",
             inhibition_on_a_branch(),
+            DEFAULT_SPEED,
         ),
     ];
-    for (_, world) in &mut canvases {
+    for (_, world, _) in &mut canvases {
         settle_physics(world);
     }
     canvases
@@ -58,14 +68,14 @@ pub fn canvases() -> Vec<(&'static str, World)> {
 fn main() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tutorial");
     std::fs::create_dir_all(&directory).expect("the tutorial folder should be writable");
-    for (file, world) in canvases() {
+    for (file, world, speed) in canvases() {
         let path = directory.join(file);
         std::fs::write(
             &path,
             serialization::save(
                 &world,
                 Milliseconds::ZERO,
-                DEFAULT_SPEED,
+                speed,
                 &serialization::Meta::default(),
             )
             .expect("the canvas should save"),
