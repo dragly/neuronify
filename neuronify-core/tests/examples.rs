@@ -236,11 +236,8 @@ impl Experiment {
 fn the_adaptive_neuron_starts_to_skip_presses() {
     let mut experiment = Experiment::new(write_examples::adaptation());
     let sensor = experiment.sensors_from_left()[0];
-    assert_eq!(
-        experiment.presses(sensor, 3, Milliseconds(20.0), "Adaptive"),
-        3
-    );
-    assert!(experiment.presses(sensor, 9, Milliseconds(20.0), "Adaptive") < 6);
+    assert_eq!(experiment.presses(sensor, 3, on_screen(1.0), "Adaptive"), 3);
+    assert!(experiment.presses(sensor, 9, on_screen(1.0), "Adaptive") < 7);
 }
 
 #[test]

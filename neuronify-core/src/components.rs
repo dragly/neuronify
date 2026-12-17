@@ -154,7 +154,7 @@ impl Default for AdaptationCurrent {
         Self {
             adaptation: Microsiemens(0.01),
             conductance: Microsiemens::ZERO,
-            time_constant: Milliseconds(500.0),
+            time_constant: Milliseconds(150.0),
         }
     }
 }

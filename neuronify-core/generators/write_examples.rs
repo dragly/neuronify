@@ -525,11 +525,6 @@ pub fn half_center_oscillator() -> World {
     let bottom = sheet.add(Element::AdaptiveNeuron, 7.0, middle - 3.0);
     for (neuron, up) in [(top, middle + 3.0), (bottom, middle - 3.0)] {
         sheet.inhibitory(neuron);
-        sheet
-            .world
-            .get::<&mut AdaptationCurrent>(neuron)
-            .expect("adaptive neurons spawn with an AdaptationCurrent")
-            .time_constant = Milliseconds(150.0);
         sheet.current(neuron, Nanoamperes(0.5), 1.5, up);
     }
     sheet.lasting_inhibition(top, bottom);
