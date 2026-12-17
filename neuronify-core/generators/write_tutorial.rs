@@ -15,7 +15,7 @@ use neuronify_core::simulation::settle_physics;
 use neuronify_core::stimuli::{CurrentClamp, Stimulus};
 use neuronify_core::{
     Connection, CurrentSynapse, MeterSize, Milliseconds, Millivolts, Nanoamperes, NeuronDisplay,
-    NeuronType, NodeState, Position, Setting, Tool, ToolGroup, DEFAULT_SPEED, INTERNODE_LENGTH,
+    NeuronType, NodeState, Position, Setting, Tool, DEFAULT_SPEED, INTERNODE_LENGTH,
     SEGMENT_LENGTH,
 };
 
@@ -28,10 +28,6 @@ const MYELINATION_SPEED: f64 = 1.0;
 
 fn choose(tool: Tool) -> String {
     format!("Choose {}", tool.name())
-}
-
-fn choose_in(tool: Tool, group: ToolGroup) -> String {
-    format!("Choose {} under {}", tool.name(), group.label())
 }
 
 pub fn canvases() -> Vec<(&'static str, World, f64)> {
@@ -594,18 +590,20 @@ fn dendrites() -> World {
         "Dendrites in the right neuron can receive signals from the left neuron, \
          but you need to draw an axon first.",
     );
-    let up = canvas.row(25.0);
-    let hand = canvas.add(Element::Stimulus(Stimulus::TouchSensor), 1.0, up + 2.0);
-    let sender = canvas.add(Element::ExcitatoryNeuron, 5.0, up + 2.0);
+    let up = canvas.row(28.0) - 1.3;
+    let hand = canvas.add(Element::Stimulus(Stimulus::TouchSensor), 1.0, up + 5.0);
+    let sender = canvas.add(Element::ExcitatoryNeuron, 6.0, up);
     canvas.connect(hand, sender);
-    let receiver = canvas.add(Element::ExcitatoryNeuron, 17.0, up - 4.5);
-    spawn_dendrites(&mut canvas.world, receiver);
-    canvas.text(&format!(
-        "{}, then drag from the left neuron onto one of the branches. \
+    let receiver = canvas.add(Element::ExcitatoryNeuron, 18.0, up - 7.5);
+    for neuron in [sender, receiver] {
+        spawn_dendrites(&mut canvas.world, neuron);
+    }
+    canvas.text(
+        "Click the left neuron and pull its connector to grow an axon. \
+         Let go on one of the branches of the right neuron. \
          Now press the touch sensor: the spike travels from the axon to the dendrites, \
          runs to the cell body and makes it fire.",
-        choose_in(Tool::Axon, ToolGroup::Connections)
-    ));
+    );
     canvas.next("Coincidence", "tutorial/10_coincidence.neuronify");
     canvas.world
 }

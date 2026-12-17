@@ -208,9 +208,6 @@ fn each_canvas_fits_an_upright_phone() {
 
 #[test]
 fn notes_name_tools_that_exist() {
-    let tools: Vec<&str> = [neuronify_core::Tool::Erase, neuronify_core::Tool::Axon]
-        .map(|tool| tool.name())
-        .to_vec();
     let text: String = tutorial()
         .iter()
         .flat_map(|file| {
@@ -224,9 +221,8 @@ fn notes_name_tools_that_exist() {
             notes
         })
         .collect();
-    for tool in tools {
-        assert!(text.contains(&format!("Choose {tool}")), "{tool}");
-    }
+    let erase = neuronify_core::Tool::Erase.name();
+    assert!(text.contains(&format!("Choose {erase}")));
 }
 
 #[test]
