@@ -135,10 +135,14 @@ impl Sheet {
 
     fn rate_plot(&mut self, target: Entity, left: f32, up: f32, maximum: Hertz) {
         let plot = Meter::RatePlot.spawn_measuring(&mut self.world, target, Sheet::at(left, up));
-        self.world
+        *self
+            .world
             .get::<&mut RatePlot>(plot)
-            .expect("rate plots spawn with a RatePlot")
-            .maximum = maximum;
+            .expect("rate plots spawn with a RatePlot") = RatePlot {
+            kernel_width: Milliseconds(100.0),
+            maximum,
+            ..Default::default()
+        };
         *self
             .world
             .get::<&mut MeterSize>(plot)
