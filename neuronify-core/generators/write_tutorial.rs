@@ -24,7 +24,7 @@ const CURRENT_DRAWN_AT_FULL_STRENGTH: Nanoamperes = Nanoamperes(6.0);
 const WIDTH: f32 = 24.0;
 const GAP: f32 = 1.2;
 const LINK_HEIGHT: f32 = 2.0;
-const MYELINATION_SPEED: f64 = 1.0;
+const PROPAGATION_SPEED: f64 = 1.0;
 
 fn choose(tool: Tool) -> String {
     format!("Choose {}", tool.name())
@@ -42,13 +42,13 @@ pub fn canvases() -> Vec<(&'static str, World, f64)> {
             DEFAULT_SPEED,
         ),
         ("6_axons.neuronify", axons(), DEFAULT_SPEED),
-        ("7_myelin.neuronify", myelin(), MYELINATION_SPEED),
+        ("7_myelin.neuronify", myelin(), PROPAGATION_SPEED),
         ("8_dendrites.neuronify", dendrites(), DEFAULT_SPEED),
         ("9_coincidence.neuronify", coincidence(), DEFAULT_SPEED),
         (
             "10_inhibition_on_a_branch.neuronify",
             inhibition_on_a_branch(),
-            DEFAULT_SPEED,
+            PROPAGATION_SPEED,
         ),
         (
             "11_sharpening_edges.neuronify",
