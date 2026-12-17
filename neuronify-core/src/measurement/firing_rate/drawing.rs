@@ -2,6 +2,7 @@ use glam::Vec3;
 
 use crate::components::*;
 use crate::constants::CURVE_LIFT;
+use crate::measurement::drawing::Title;
 use crate::measurement::firing_rate::{RatePlot, RateSeries, RATE_HISTORY};
 use crate::measurement::frame::{measured, Corner, Frame};
 use crate::rendering::colors::*;
@@ -22,14 +23,15 @@ fn line(position_a: Vec3, position_b: Vec3, color: Vec3) -> ConnectionData {
     }
 }
 
-pub fn titles(world: &hecs::World, plot: Entity, frame: &Frame) -> Vec<(String, Vec3)> {
+pub fn titles(world: &hecs::World, plot: Entity, frame: &Frame) -> Vec<Title> {
     let Ok(plot) = world.get::<&RatePlot>(plot) else {
         return Vec::new();
     };
-    vec![(
-        format!("{:.0} Hz", plot.maximum.0),
-        frame.corner(Corner::TopLeft),
-    )]
+    vec![Title {
+        text: format!("{:.0} Hz", plot.maximum.0),
+        at: frame.corner(Corner::TopLeft),
+        anchors: &[Corner::TopLeft],
+    }]
 }
 
 fn curve_color(world: &hecs::World, plot: Entity, palette: &Palette) -> Vec3 {

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use glam::{Vec2, Vec3, Vec4};
 use visula::{
@@ -8,7 +8,7 @@ use visula::{
 
 use crate::components::{Cable, Connection, Label, MeterSize, Position};
 use crate::constants::{CONNECTION_WIDTH_PER_STRENGTH, NODE_RADIUS};
-use crate::measurement::frame::{measured, Frame};
+use crate::measurement::frame::{measured, Corner, Frame};
 use crate::measurement::meters;
 use crate::note::drawing::{note_plane, shifted, translated, NOTE_FONT_DATA, NOTE_TEXT_Y};
 use crate::note::NoteSize;
@@ -54,7 +54,7 @@ impl PlacedLabel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Placement {
     Beside(Side),
-    TopLeft,
+    Title(Corner),
     Center,
 }
 
@@ -407,16 +407,19 @@ impl LabelRenderer {
             self.uploaded.clear();
         }
         let (atlas, measures) = (&mut self.atlas, &mut self.measures);
-        let placed = placed_labels(world, drawn, |text| match measures.get(text) {
-            Some(&measure) => measure,
-            None => {
-                let measure = measure_label(atlas, text);
-                measures.insert(text.to_string(), measure);
-                measure
+        let mut measured = HashSet::new();
+        let placed = placed_labels(world, drawn, |text| {
+            measured.insert(text.to_string());
+            match measures.get(text) {
+                Some(&measure) => measure,
+                None => {
+                    let measure = measure_label(atlas, text);
+                    measures.insert(text.to_string(), measure);
+                    measure
+                }
             }
         });
-        self.measures
-            .retain(|text, _| placed.iter().any(|placed| placed.label.text == *text));
+        self.measures.retain(|text, _| measured.contains(text));
         if placed == self.uploaded {
             return;
         }
@@ -522,8 +525,25 @@ fn placed_labels(
         let empty = measured(world, meter).is_empty();
         match Frame::of(world, meter) {
             Some(frame) => {
-                for (text, corner) in kind.titles(world, meter, &frame) {
-                    placed.push(PlacedLabel::new(text, Placement::TopLeft, corner));
+                let inside = Area::of(&frame);
+                let mut taken: Vec<Area> = Vec::new();
+                for title in kind.titles(world, meter, &frame) {
+                    let size = measure(&title.text).line * (TITLE_HEIGHT / LABEL_HEIGHT);
+                    let at = on_screen(title.at);
+                    let free = title.anchors.iter().find_map(|&anchor| {
+                        let area = title_area(anchor, at, size);
+                        let fits = inside.low.y <= area.low.y && area.high.y <= inside.high.y;
+                        let clear = !taken.iter().any(|other| other.overlaps(&area));
+                        (fits && clear).then_some((anchor, area))
+                    });
+                    if let Some((anchor, area)) = free {
+                        taken.push(area);
+                        placed.push(PlacedLabel::new(
+                            title.text,
+                            Placement::Title(anchor),
+                            title.at,
+                        ));
+                    }
                 }
                 if empty {
                     let center = frame.point(0.5, 0.5);
@@ -549,6 +569,26 @@ fn placed_labels(
     placed
 }
 
+fn title_shift(anchor: Corner, size: Vec2) -> Vec2 {
+    let x = match anchor.is_right() {
+        true => -size.x - TITLE_INSET,
+        false => TITLE_INSET,
+    };
+    let y = match anchor.is_top() {
+        true => -TITLE_INSET * 0.5,
+        false => size.y + TITLE_INSET * 0.5,
+    };
+    Vec2::new(x, y)
+}
+
+fn title_area(anchor: Corner, at: Vec2, size: Vec2) -> Area {
+    let top_left = at + title_shift(anchor, size);
+    Area {
+        low: top_left - Vec2::Y * size.y,
+        high: top_left + Vec2::X * size.x,
+    }
+}
+
 fn lay_out(
     atlas: &mut GlyphAtlas,
     text: &str,
@@ -556,7 +596,7 @@ fn lay_out(
 ) -> TessellatedGeometry<GlyphVertex> {
     let height = match placement {
         Placement::Beside(_) => LABEL_HEIGHT,
-        Placement::TopLeft | Placement::Center => TITLE_HEIGHT,
+        Placement::Title(_) | Placement::Center => TITLE_HEIGHT,
     };
     match atlas.lay_out_wrapped(text, height, SINGLE_LINE) {
         Ok(wrapped) => match placement {
@@ -565,7 +605,10 @@ fn lay_out(
                 let area = side.area(Vec2::ZERO, size);
                 shifted(&wrapped.geometry, area.low.x, area.high.y)
             }
-            Placement::TopLeft => shifted(&wrapped.geometry, TITLE_INSET, -TITLE_INSET * 0.5),
+            Placement::Title(anchor) => {
+                let shift = title_shift(anchor, Vec2::new(wrapped.width, wrapped.height));
+                shifted(&wrapped.geometry, shift.x, shift.y)
+            }
             Placement::Center => shifted(
                 &wrapped.geometry,
                 -wrapped.width * 0.5,
@@ -793,26 +836,57 @@ mod tests {
 
         let mut titles: Vec<_> = placed(&world)
             .into_iter()
-            .filter(|(_, placement, _)| *placement == Placement::TopLeft)
+            .filter(|(text, _, _)| ["A", "B"].contains(&text.as_str()))
+            .filter(|(_, placement, _)| matches!(placement, Placement::Title(_)))
             .collect();
         titles.sort_by(|x, y| x.0.cmp(&y.0));
+        let named = Placement::Title(Corner::TopRight);
         assert_eq!(
             titles,
             [
                 (
                     "A".to_string(),
-                    Placement::TopLeft,
-                    frame.row(0, 3).corner(Corner::TopLeft)
+                    named,
+                    frame.row(0, 3).corner(Corner::TopRight)
                 ),
                 (
                     "B".to_string(),
-                    Placement::TopLeft,
-                    frame.row(1, 3).corner(Corner::TopLeft)
+                    named,
+                    frame.row(1, 3).corner(Corner::TopRight)
                 ),
             ]
         );
         side_of(&world, a);
         side_of(&world, b);
+    }
+
+    #[test]
+    fn meter_titles_that_would_overlap_an_earlier_one_are_left_out() {
+        let mut world = World::new();
+        let neuron = labelled(&mut world, Vec3::ZERO, "A");
+        let voltmeter = Meter::Voltmeter.spawn_measuring(&mut world, neuron, Vec3::X * 10.0);
+        let titles = |world: &World| -> Vec<String> {
+            placed(world)
+                .into_iter()
+                .filter(|(_, placement, _)| matches!(placement, Placement::Title(_)))
+                .map(|(text, _, _)| text)
+                .collect()
+        };
+        assert_eq!(
+            titles(&world),
+            [
+                "A",
+                "111 ms",
+                "50 mV",
+                "\u{2212}100 mV",
+                "\u{2212}55 mV",
+                "\u{2212}70 mV"
+            ]
+        );
+        world.get::<&mut MeterSize>(voltmeter).unwrap().height = 1.5;
+        let crowded = titles(&world);
+        assert_eq!(crowded[0], "A");
+        assert!(crowded.len() < 6, "{crowded:?}");
     }
 
     #[test]

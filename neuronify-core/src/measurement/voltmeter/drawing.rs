@@ -1,12 +1,17 @@
 use crate::components::*;
 use crate::constants::*;
+use crate::measurement::drawing::{row_titles, Title};
 use crate::measurement::frame::{measured, Corner, Frame};
-use crate::measurement::voltmeter::{VoltageSeries, Voltmeter, VoltmeterRange};
+use crate::measurement::voltmeter::{voltage_text, VoltageSeries, Voltmeter, VoltmeterRange};
 use crate::rendering::colors::{self, Palette};
 use crate::rendering::gpu_types::ConnectionData;
 use hecs::Entity;
 
 const LINE_STRENGTH: f32 = 0.3;
+const LEVEL_STRENGTH: f32 = 0.15;
+const LEVEL_FADE: f32 = 0.3;
+const DASH: f32 = 0.3;
+const DASH_PERIOD: f32 = 0.5;
 
 fn visible_tail<T>(
     oldest_first: impl DoubleEndedIterator<Item = T>,
@@ -27,6 +32,84 @@ fn line(position_a: glam::Vec3, position_b: glam::Vec3, color: glam::Vec3) -> Co
         end_color: color,
         _padding: Default::default(),
     }
+}
+
+fn levels(
+    world: &hecs::World,
+    neuron: Entity,
+    range: &VoltmeterRange,
+) -> Vec<(f32, Millivolts, &'static [Corner])> {
+    let Ok(neuron) = world.get::<&LeakyNeuron>(neuron) else {
+        return Vec::new();
+    };
+    let threshold: &'static [Corner] = &[Corner::BottomLeft, Corner::TopLeft];
+    let rest: &'static [Corner] = &[Corner::BottomRight, Corner::TopRight];
+    [
+        (neuron.threshold, threshold),
+        (neuron.resting_potential, rest),
+    ]
+    .into_iter()
+    .filter(|(voltage, _)| (range.minimum..=range.maximum).contains(voltage))
+    .map(|(voltage, anchors)| {
+        let up = ((voltage - range.minimum) / (range.maximum - range.minimum)) as f32;
+        (up, voltage, anchors)
+    })
+    .collect()
+}
+
+fn dashed(start: glam::Vec3, end: glam::Vec3, color: glam::Vec3) -> Vec<ConnectionData> {
+    let length = start.distance(end);
+    let dashes = (length / DASH_PERIOD).floor() as usize;
+    (0..dashes)
+        .map(|dash| {
+            let from = dash as f32 * DASH_PERIOD;
+            ConnectionData {
+                strength: LEVEL_STRENGTH,
+                ..line(
+                    start.lerp(end, from / length),
+                    start.lerp(end, (from + DASH) / length),
+                    color,
+                )
+            }
+        })
+        .collect()
+}
+
+pub fn titles(world: &hecs::World, meter: Entity, frame: &Frame) -> Vec<Title> {
+    let range = world
+        .get::<&VoltmeterRange>(meter)
+        .map(|range| (*range).clone())
+        .unwrap_or_default();
+    let mut titles = row_titles(world, meter, frame, &[Corner::TopRight]);
+    titles.push(Title {
+        text: format!("{:.0} ms", VOLTMETER_TIME_WINDOW.0),
+        at: frame.corner(Corner::BottomRight),
+        anchors: &[Corner::BottomRight],
+    });
+    let measured = measured(world, meter);
+    for (index, (_, neuron)) in measured.iter().enumerate() {
+        let row = frame.row(index, measured.len());
+        let ends: [(Millivolts, &'static [Corner]); 2] = [
+            (range.maximum, &[Corner::TopLeft]),
+            (range.minimum, &[Corner::BottomLeft]),
+        ];
+        for (voltage, anchors) in ends {
+            titles.push(Title {
+                text: voltage_text(voltage),
+                at: row.corner(anchors[0]),
+                anchors,
+            });
+        }
+        for (up, voltage, anchors) in levels(world, *neuron, &range) {
+            let right = if anchors[0].is_right() { 1.0 } else { 0.0 };
+            titles.push(Title {
+                text: voltage_text(voltage),
+                at: row.point(right, up),
+                anchors,
+            });
+        }
+    }
+    titles
 }
 
 pub fn collect_voltmeter_traces(world: &hecs::World, palette: &Palette) -> Vec<ConnectionData> {
@@ -61,6 +144,12 @@ pub fn collect_voltmeter_traces(world: &hecs::World, palette: &Palette) -> Vec<C
                     row.corner(Corner::TopRight),
                     colors::frame_color(),
                 ));
+            }
+            let faint = palette
+                .meter_background
+                .lerp(palette.voltmeter_spike, LEVEL_FADE);
+            for (up, _, _) in levels(world, *neuron, &range) {
+                result.extend(dashed(row.point(0.0, up), row.point(1.0, up), faint));
             }
             let Ok(series) = world.get::<&VoltageSeries>(*wire) else {
                 continue;
@@ -373,6 +462,87 @@ mod tests {
                 paler(palette.excitatory),
             ]
         );
+    }
+
+    fn measuring_a_neuron(range: VoltmeterRange) -> (World, Entity, Frame) {
+        let mut world = World::new();
+        let neuron = crate::elements::Element::ExcitatoryNeuron.spawn(&mut world, Vec3::ZERO);
+        let voltmeter = Meter::Voltmeter.spawn_measuring(&mut world, neuron, Vec3::X * 10.0);
+        *world.get::<&mut VoltmeterRange>(voltmeter).unwrap() = range;
+        let frame = Frame::of(&world, voltmeter).unwrap();
+        (world, voltmeter, frame)
+    }
+
+    fn dashes(world: &World) -> Vec<ConnectionData> {
+        collect_voltmeter_traces(world, &Theme::default().palette())
+            .into_iter()
+            .filter(|line| line.strength == LEVEL_STRENGTH)
+            .collect()
+    }
+
+    #[test]
+    fn the_threshold_and_resting_potential_are_dashed_lines_marked_with_their_values() {
+        let (world, voltmeter, frame) = measuring_a_neuron(VoltmeterRange {
+            minimum: Millivolts(-90.0),
+            maximum: Millivolts(-40.0),
+        });
+        let heights: Vec<f32> = dashes(&world)
+            .iter()
+            .flat_map(|dash| [dash.position_a.x, dash.position_b.x])
+            .collect();
+        let threshold = frame.point(0.0, 0.7);
+        let rest = frame.point(1.0, 0.4);
+        assert!(heights.len() > 20);
+        assert!(heights
+            .iter()
+            .all(|&x| (x - threshold.x).abs() < 1e-4 || (x - rest.x).abs() < 1e-4));
+        assert!(heights.iter().any(|&x| (x - rest.x).abs() < 1e-4));
+        let titles: Vec<(String, Vec3, Corner)> = titles(&world, voltmeter, &frame)
+            .into_iter()
+            .map(|title| (title.text, title.at, title.anchors[0]))
+            .collect();
+        let close = |a: Vec3, b: Vec3| a.distance(b) < 1e-4;
+        let has = |text: &str, at: Vec3, anchor: Corner| {
+            titles
+                .iter()
+                .any(|title| title.0 == text && close(title.1, at) && title.2 == anchor)
+        };
+        assert!(has("\u{2212}55 mV", threshold, Corner::BottomLeft));
+        assert!(has("\u{2212}70 mV", rest, Corner::BottomRight));
+        assert!(has(
+            "\u{2212}40 mV",
+            frame.corner(Corner::TopLeft),
+            Corner::TopLeft
+        ));
+        assert!(has(
+            "\u{2212}90 mV",
+            frame.corner(Corner::BottomLeft),
+            Corner::BottomLeft
+        ));
+        assert!(has(
+            "111 ms",
+            frame.corner(Corner::BottomRight),
+            Corner::BottomRight
+        ));
+    }
+
+    #[test]
+    fn a_level_outside_the_range_gets_no_line_and_no_value() {
+        let (world, voltmeter, frame) = measuring_a_neuron(VoltmeterRange {
+            minimum: Millivolts(-60.0),
+            maximum: Millivolts(50.0),
+        });
+        let dashes = dashes(&world);
+        assert!(!dashes.is_empty());
+        let threshold = frame.point(0.0, 5.0 / 110.0);
+        assert!(dashes
+            .iter()
+            .all(|dash| (dash.position_a.x - threshold.x).abs() < 1e-4));
+        let texts: Vec<String> = titles(&world, voltmeter, &frame)
+            .into_iter()
+            .map(|title| title.text)
+            .collect();
+        assert_eq!(texts, ["111 ms", "50 mV", "\u{2212}60 mV", "\u{2212}55 mV"]);
     }
 
     #[test]
