@@ -8,23 +8,32 @@ use crate::rendering::gpu_types::{ConnectionData, TileData};
 use crate::rendering::scene::Scene;
 use crate::rendering::shapes::generator_color;
 use crate::rendering::tiles::TileShape;
-use crate::stimuli::drawing::{frame_lines, line, tile_at, DARK};
+use crate::stimuli::drawing::{frame_lines, line, tile_at};
 use crate::stimuli::receptive_field::{watched_picture, ReceptiveFieldCell, RECEPTIVE_FIELD_SIZE};
 use crate::stimuli::visual_input::{VisualInput, RESOLUTION};
 use crate::stimuli::GeneratorDynamics;
 
-const FIELD_TILE_FILL: f32 = 0.5;
+const FIELD_TILE_FILL: f32 = 0.475;
 const LIGHT_ON_FIELD: f32 = 0.9;
 const BAR_GAP: f32 = 0.6;
 const BAR_STRENGTH: f32 = 1.2;
 
 pub const FIELD_SQUIRCLES: TileShape = TileShape {
     power: 4.0,
-    spacing: RECEPTIVE_FIELD_SIZE / (RESOLUTION - 1) as f32,
+    spacing: RECEPTIVE_FIELD_SIZE / RESOLUTION as f32,
 };
 
 pub fn shapes(world: &World, palette: &Palette, scene: &mut Scene) {
-    scene.squircles.extend(tiles(world, palette));
+    for position in world
+        .query::<&Position>()
+        .with::<&ReceptiveFieldCell>()
+        .iter()
+    {
+        scene
+            .grounds
+            .push(Frame::square(position.position, RECEPTIVE_FIELD_SIZE));
+    }
+    scene.field_tiles.extend(tiles(world, palette));
 }
 
 fn tiles(world: &World, palette: &Palette) -> Vec<TileData> {
@@ -75,7 +84,7 @@ pub fn field_colors(
             } else {
                 0.0
             };
-            (Vec3::splat(DARK) + tint * shape + yellow() * LIGHT_ON_FIELD * seen).min(Vec3::ONE)
+            (dark_ground() + tint * shape + yellow() * LIGHT_ON_FIELD * seen).min(Vec3::ONE)
         })
         .collect()
 }
@@ -152,9 +161,9 @@ mod tests {
         for theme in [Theme::Dark, Theme::Light] {
             let palette = theme.palette();
             let colors = field_colors(&center_surround(), None, &palette);
-            let excitatory = Vec3::splat(DARK) + palette.excitatory;
+            let excitatory = dark_ground() + palette.excitatory;
             assert!(colors[CENTER].abs_diff_eq(excitatory, 1e-5), "{theme:?}");
-            let ring = colors[CENTER + 4] - Vec3::splat(DARK);
+            let ring = colors[CENTER + 4] - dark_ground();
             assert!(
                 ring.normalize().dot(palette.inhibitory.normalize()) > 0.999,
                 "{theme:?}"
@@ -250,9 +259,9 @@ mod tests {
         let mut scene = Scene::default();
         crate::stimuli::drawing::shapes(&world, &palette, Milliseconds::ZERO, &mut scene);
         let top = scene
-            .discs
+            .picture_tiles
             .iter()
-            .chain(&scene.squircles)
+            .chain(&scene.field_tiles)
             .map(|tile| tile.position.y)
             .fold(f32::MIN, f32::max);
         let frames: Vec<_> = crate::stimuli::drawing::lines(&world, &palette)
@@ -277,7 +286,7 @@ mod tests {
                 None,
                 &palette,
             );
-            let dark = Vec3::splat(DARK);
+            let dark = dark_ground();
             let strongest = |tint: Vec3, excitatory: bool| {
                 colors
                     .iter()

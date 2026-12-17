@@ -78,6 +78,10 @@ pub fn frame_color() -> Vec3 {
     srgb(80, 80, 100)
 }
 
+pub fn dark_ground() -> Vec3 {
+    srgb(34, 36, 52)
+}
+
 pub fn paler(color: Vec3) -> Vec3 {
     color.lerp(Vec3::splat(color.dot(LUMINANCE)), DENDRITE_DESATURATION)
 }
@@ -173,7 +177,7 @@ impl Theme {
         match self {
             Theme::Dark => Palette {
                 floor: srgb(56, 58, 80),
-                meter_background: srgb(34, 36, 52),
+                meter_background: dark_ground(),
                 excitatory: blue(),
                 excitatory_active: blue().lerp(base(), VOLTAGE_TINT),
                 inhibitory: red(),

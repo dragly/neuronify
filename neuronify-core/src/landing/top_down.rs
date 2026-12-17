@@ -4,6 +4,8 @@ use hecs::World;
 
 use crate::components::Milliseconds;
 use crate::constants::CONNECTION_WIDTH_PER_STRENGTH;
+use crate::measurement::frame::Corner;
+use crate::rendering::colors::dark_ground;
 use crate::rendering::{
     arc_points, collect_meter_wires, collect_scene, Bounds, ConnectionData, CylinderData, Palette,
 };
@@ -33,19 +35,26 @@ pub fn top_down_shapes(
     let center = bounds.center();
     let to_screen = |p: Vec3| area.center() + vec2(p.z - center.z, center.x - p.x) * scale;
     let scene = collect_scene(world, palette, Milliseconds::ZERO);
+    let ground = egui_color_from_linear(dark_ground());
     let mut shapes: Vec<Shape> = scene
-        .cylinders
+        .grounds
         .iter()
-        .map(|cylinder| cylinder_from_above(cylinder, scale, to_screen))
+        .map(|frame| {
+            let corners = [Corner::BottomLeft, Corner::TopRight].map(|corner| frame.corner(corner));
+            Shape::rect_filled(
+                Rect::from_two_pos(to_screen(corners[0]), to_screen(corners[1])),
+                0.0,
+                ground,
+            )
+        })
         .collect();
-    for disc in &scene.discs {
-        shapes.push(Shape::circle_filled(
-            to_screen(disc.position),
-            disc.half_width * scale,
-            egui_color_from_linear(disc.color.truncate()),
-        ));
-    }
-    for tile in &scene.squircles {
+    shapes.extend(
+        scene
+            .cylinders
+            .iter()
+            .map(|cylinder| cylinder_from_above(cylinder, scale, to_screen)),
+    );
+    for tile in scene.picture_tiles.iter().chain(&scene.field_tiles) {
         let width = 2.0 * tile.half_width * scale;
         shapes.push(Shape::rect_filled(
             Rect::from_center_size(to_screen(tile.position), vec2(width, width)),

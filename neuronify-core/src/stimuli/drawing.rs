@@ -12,14 +12,13 @@ use crate::rendering::shapes::{
 };
 use crate::stimuli::poisson_generator::PoissonGenerator;
 use crate::stimuli::regular_spike_generator::RegularSpikeGenerator;
-use crate::stimuli::visual_input::{grid, RESOLUTION};
+use crate::stimuli::visual_input::RESOLUTION;
 use crate::stimuli::{
     alternating_current, current_source, receptive_field, touch_sensor, visual_input,
     GeneratorDynamics, Stimulus,
 };
 
 pub const TILE_HEIGHT: f32 = 0.05;
-pub const DARK: f32 = 0.04;
 pub const FRAME_STRENGTH: f32 = 0.3;
 pub const FRAME_LIFT: f32 = 2.0 * TILE_HEIGHT;
 
@@ -106,8 +105,8 @@ pub fn line(position_a: Vec3, position_b: Vec3, strength: f32, color: Vec3) -> C
 }
 
 pub fn tile_in(center: Vec3, size: f32, column: usize, row: usize) -> Vec3 {
-    center + Vec3::Z * grid(column) as f32 * size - Vec3::X * grid(row) as f32 * size
-        + Vec3::Y * TILE_HEIGHT
+    let across = |index: usize| ((index as f32 + 0.5) / RESOLUTION as f32 - 0.5) * size;
+    center + Vec3::Z * across(column) - Vec3::X * across(row) + Vec3::Y * TILE_HEIGHT
 }
 
 pub fn tile_at(center: Vec3, size: f32, index: usize) -> Vec3 {
@@ -135,7 +134,9 @@ pub fn frame_lines(frame: &Frame, color: Vec3, lines: &mut Vec<ConnectionData>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rendering::colors::Theme;
+    use crate::rendering::colors::{dark_ground, Theme};
+    use crate::stimuli::receptive_field::RECEPTIVE_FIELD_SIZE;
+    use crate::stimuli::visual_input::VISUAL_INPUT_SIZE;
 
     #[test]
     fn generators_have_rings_and_touch_sensors_are_pads() {
@@ -161,5 +162,33 @@ mod tests {
         let mut scene = Scene::default();
         shapes(&world, &palette, Milliseconds::ZERO, &mut scene);
         assert_eq!(scene.rings[0].color, palette.inhibitory);
+    }
+
+    #[test]
+    fn the_picture_and_a_receptive_field_lie_on_a_dark_ground_that_unlit_pixels_blend_into() {
+        let mut world = World::new();
+        let picture_at = Vec3::new(2.0, 0.0, -3.0);
+        let field_at = Vec3::new(2.0, 0.0, 9.0);
+        Stimulus::VisualInput.spawn(&mut world, picture_at);
+        Stimulus::ReceptiveField.spawn(&mut world, field_at);
+        for theme in [Theme::Dark, Theme::Light] {
+            let mut scene = Scene::default();
+            shapes(&world, &theme.palette(), Milliseconds::ZERO, &mut scene);
+            assert_eq!(
+                scene.grounds,
+                [
+                    Frame::square(picture_at, VISUAL_INPUT_SIZE),
+                    Frame::square(field_at, RECEPTIVE_FIELD_SIZE),
+                ],
+                "{theme:?}"
+            );
+            assert!(
+                scene
+                    .picture_tiles
+                    .iter()
+                    .any(|tile| tile.color.truncate() == dark_ground()),
+                "{theme:?}"
+            );
+        }
     }
 }

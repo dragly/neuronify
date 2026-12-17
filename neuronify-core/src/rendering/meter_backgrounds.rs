@@ -6,7 +6,7 @@ use visula::{
 
 use crate::components::*;
 use crate::measurement::frame::Frame;
-use crate::rendering::colors::Palette;
+use crate::rendering::colors::{dark_ground, Palette};
 use crate::rendering::gpu_types::MeterBackgroundData;
 use hecs::Entity;
 
@@ -18,6 +18,28 @@ pub fn create_meter_backgrounds(
     background_buffer: &InstanceBuffer<MeterBackgroundData>,
     palette: &Palette,
 ) -> Result<MeshPipeline, visula_core::ShaderError> {
+    create_backgrounds(
+        rendering_descriptor,
+        device,
+        background_buffer,
+        palette.meter_background,
+    )
+}
+
+pub fn create_grounds(
+    rendering_descriptor: &RenderingDescriptor,
+    device: &wgpu::Device,
+    ground_buffer: &InstanceBuffer<MeterBackgroundData>,
+) -> Result<MeshPipeline, visula_core::ShaderError> {
+    create_backgrounds(rendering_descriptor, device, ground_buffer, dark_ground())
+}
+
+fn create_backgrounds(
+    rendering_descriptor: &RenderingDescriptor,
+    device: &wgpu::Device,
+    background_buffer: &InstanceBuffer<MeterBackgroundData>,
+    color: Vec3,
+) -> Result<MeshPipeline, visula_core::ShaderError> {
     let background = background_buffer.instance();
     let mut backgrounds = MeshPipeline::new(
         rendering_descriptor,
@@ -27,7 +49,7 @@ pub fn create_meter_backgrounds(
             ..Default::default()
         },
         &MeshMaterial {
-            color: Expression::from(palette.meter_background.extend(1.0)).directional_lit(),
+            color: Expression::from(color.extend(1.0)).directional_lit(),
         },
     )?;
     let corner = |x: f32, z: f32| MeshVertexAttributes {
@@ -50,15 +72,16 @@ pub fn collect_meter_backgrounds(world: &hecs::World) -> Vec<MeterBackgroundData
     world
         .query::<(Entity, (&Position, &MeterSize))>()
         .iter()
-        .map(|(_, (position, size))| {
-            let frame = Frame::new(position.position, size);
-            MeterBackgroundData {
-                position: frame.bottom_left - Vec3::Y * METER_BACKGROUND_DROP,
-                scale: Vec3::new(frame.height, 1.0, frame.width),
-                _padding: Default::default(),
-            }
-        })
+        .map(|(_, (position, size))| background(&Frame::new(position.position, size)))
         .collect()
+}
+
+pub fn background(frame: &Frame) -> MeterBackgroundData {
+    MeterBackgroundData {
+        position: frame.bottom_left - Vec3::Y * METER_BACKGROUND_DROP,
+        scale: Vec3::new(frame.height, 1.0, frame.width),
+        _padding: Default::default(),
+    }
 }
 
 #[cfg(test)]
