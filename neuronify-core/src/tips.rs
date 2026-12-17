@@ -17,18 +17,29 @@ const SIDES: usize = 16;
 type Source =
     hecs::Or<&'static LeakyNeuron, hecs::Or<&'static CurrentClamp, &'static GeneratorDynamics>>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TipKind {
+    Synapse,
+    Axon,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tip {
     pub from: Entity,
+    pub kind: TipKind,
     pub center: Vec3,
     pub root: Vec3,
     pub knob: Vec3,
 }
 
 pub fn tip(world: &World, from: Entity) -> Option<Tip> {
-    if !world.satisfies::<Source>(from) || cabled(world, from) {
+    if !world.satisfies::<Source>(from) {
         return None;
     }
+    let kind = match cabled(world, from) {
+        true => TipKind::Axon,
+        false => TipKind::Synapse,
+    };
     let center = world.get::<&Position>(from).ok()?.position;
     let (start, onward) = way_out(world, from, center);
     let root = match framed_size(world, from) {
@@ -37,6 +48,7 @@ pub fn tip(world: &World, from: Entity) -> Option<Tip> {
     };
     Some(Tip {
         from,
+        kind,
         center,
         root,
         knob: root + onward * (TIP_LENGTH - NODE_RADIUS),
@@ -179,15 +191,17 @@ mod tests {
     }
 
     #[test]
-    fn meter_wires_leave_the_tip_and_dendrites_take_it_away() {
+    fn meter_wires_leave_the_tip_and_dendrites_make_it_an_axon() {
         let mut world = World::new();
         let measured = Element::ExcitatoryNeuron.spawn(&mut world, at(0.0, 0.0));
         let meter = Meter::Voltmeter.spawn(&mut world, at(10.0, 0.0));
         Meter::Voltmeter.wire(&mut world, measured, meter);
         let grown = Element::ExcitatoryNeuron.spawn(&mut world, at(0.0, 20.0));
         crate::dendrites::spawn_dendrites(&mut world, grown);
-        assert!(side(tip(&world, measured).unwrap()).abs_diff_eq(ONWARD, 1e-4));
-        assert_eq!(tip(&world, grown), None);
+        let synapse = tip(&world, measured).unwrap();
+        assert!(side(synapse).abs_diff_eq(ONWARD, 1e-4));
+        assert_eq!(synapse.kind, TipKind::Synapse);
+        assert_eq!(tip(&world, grown).unwrap().kind, TipKind::Axon);
         assert_eq!(tip(&world, meter), None);
     }
 
