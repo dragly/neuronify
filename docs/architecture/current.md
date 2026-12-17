@@ -91,7 +91,7 @@ Most of these defaults can be changed in the inspector:
   and Poisson ones use a seeded generator whose state is saved.
   A receptive field is Poisson, at a rate set by how well the moving picture
   wired to it matches the field, and one picture can feed several fields.
-- Adaptation: 0.01 µS towards rest per spike, decaying with 500 ms.
+- Adaptation: 0.01 µS towards rest per spike, decaying with 150 ms.
 - Burst: a 1.2 nA boost after a spike, draining linearly.
 - Touch: a press fires what is under it once (`fire_nearby`).
   Holding injects 0.3 nA into a point neuron's soma, or 0.25 ms pulses
