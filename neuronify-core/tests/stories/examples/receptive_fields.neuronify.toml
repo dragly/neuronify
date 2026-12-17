@@ -10,5 +10,5 @@ synapse = 2
 "visual input" = 1
 
 [spikes]
-1 = [1]
-2 = [1]
+1 = [2]
+2 = [2]
