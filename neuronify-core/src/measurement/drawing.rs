@@ -9,6 +9,12 @@ use crate::rendering::gpu_types::ConnectionData;
 use crate::rendering::scene::Scene;
 use crate::rendering::shapes::PAD_RADIUS;
 
+pub struct Title {
+    pub text: String,
+    pub at: Vec3,
+    pub anchors: &'static [Corner],
+}
+
 impl Meter {
     pub fn rows(self, measured: usize) -> usize {
         match self {
@@ -17,10 +23,11 @@ impl Meter {
         }
     }
 
-    pub fn titles(self, world: &World, meter: Entity, frame: &Frame) -> Vec<(String, Vec3)> {
+    pub fn titles(self, world: &World, meter: Entity, frame: &Frame) -> Vec<Title> {
         match self {
             Meter::RatePlot => firing_rate::drawing::titles(world, meter, frame),
-            Meter::Voltmeter | Meter::SpikeDetector => row_titles(world, meter, frame),
+            Meter::Voltmeter => voltmeter::drawing::titles(world, meter, frame),
+            Meter::SpikeDetector => row_titles(world, meter, frame, &[Corner::TopLeft]),
             Meter::Loudspeaker => Vec::new(),
         }
     }
@@ -33,15 +40,23 @@ impl Meter {
     }
 }
 
-fn row_titles(world: &World, meter: Entity, frame: &Frame) -> Vec<(String, Vec3)> {
+pub fn row_titles(
+    world: &World,
+    meter: Entity,
+    frame: &Frame,
+    anchors: &'static [Corner],
+) -> Vec<Title> {
     let measured = measured(world, meter);
     measured
         .iter()
         .enumerate()
         .filter_map(|(row, (_, target))| {
             let label = world.get::<&Label>(*target).ok()?;
-            let corner = frame.row(row, measured.len()).corner(Corner::TopLeft);
-            (!label.text.is_empty()).then(|| (label.text.clone(), corner))
+            (!label.text.is_empty()).then(|| Title {
+                text: label.text.clone(),
+                at: frame.row(row, measured.len()).corner(anchors[0]),
+                anchors,
+            })
         })
         .collect()
 }

@@ -41,7 +41,7 @@ pub fn measured(world: &hecs::World, meter: Entity) -> Vec<(Entity, Entity)> {
 const MIN_FRAME_WIDTH: f32 = 2.0;
 const MIN_FRAME_HEIGHT: f32 = 1.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Corner {
     TopLeft,
     TopRight,
@@ -57,14 +57,14 @@ impl Corner {
         Corner::BottomRight,
     ];
 
-    fn is_top(self) -> bool {
+    pub fn is_top(self) -> bool {
         match self {
             Corner::TopLeft | Corner::TopRight => true,
             Corner::BottomLeft | Corner::BottomRight => false,
         }
     }
 
-    fn is_right(self) -> bool {
+    pub fn is_right(self) -> bool {
         match self {
             Corner::TopRight | Corner::BottomRight => true,
             Corner::TopLeft | Corner::BottomLeft => false,

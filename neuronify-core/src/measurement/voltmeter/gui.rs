@@ -4,8 +4,8 @@ use egui::{Shape, Ui};
 use hecs::{Entity, World};
 use neuronify_engine::units::Millivolts;
 
+use super::{voltage_text, HIGHEST_VOLTAGE, LOWEST_VOLTAGE};
 use super::{VoltageSeries, VoltmeterRange};
-use super::{HIGHEST_VOLTAGE, LOWEST_VOLTAGE};
 use crate::gui::icons::Glyph;
 use crate::gui::inspector::{millivolts, parameter};
 use crate::gui::style::Chrome;
@@ -37,14 +37,13 @@ pub fn parameters(ui: &mut Ui, chrome: &Chrome, world: &World, entity: Entity) -
         return false;
     };
     heading(ui, chrome, "Parameters", 0.0);
-    let shown = |voltage: Millivolts| format!("{:.0} mV", voltage.0).replace('-', "\u{2212}");
     let highest = parameter(
         ui,
         chrome,
         HIGHEST_VOLTAGE,
         &mut range.maximum,
         PLOTTED_VOLTAGES,
-        shown,
+        voltage_text,
     );
     if highest {
         range.maximum = range.maximum.max(range.minimum + PLOTTED_VOLTAGE_GAP);
@@ -55,7 +54,7 @@ pub fn parameters(ui: &mut Ui, chrome: &Chrome, world: &World, entity: Entity) -
         LOWEST_VOLTAGE,
         &mut range.minimum,
         PLOTTED_VOLTAGES,
-        shown,
+        voltage_text,
     );
     if lowest {
         range.minimum = range.minimum.min(range.maximum - PLOTTED_VOLTAGE_GAP);

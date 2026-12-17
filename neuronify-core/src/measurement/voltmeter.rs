@@ -36,6 +36,10 @@ pub const LOWEST_VOLTAGE: Setting = Setting {
     description: "The voltage at the bottom of each plot.",
 };
 
+pub fn voltage_text(voltage: Millivolts) -> String {
+    format!("{:.0} mV", voltage.0).replace('-', "\u{2212}")
+}
+
 pub fn bound(world: &mut World) {
     for range in world.query_mut::<&mut VoltmeterRange>() {
         let default = VoltmeterRange::default();
