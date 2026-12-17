@@ -579,20 +579,21 @@ pub fn disinhibition() -> World {
         "The output neuron gets a steady current and would fire on its own, \
          but the inhibitory neuron next to it holds it back like a brake.",
     );
-    let up = sheet.row(8.0) + 1.5;
+    let up = sheet.row(9.0) - 3.0;
     let sensor = sheet.add(Element::Stimulus(Stimulus::TouchSensor), 1.5, up);
-    let release = sheet.add(Element::BurstNeuron, 5.5, up);
-    let brake = sheet.add(Element::InhibitoryNeuron, 10.0, up);
-    let output = sheet.add(Element::ExcitatoryNeuron, 14.5, up);
+    let release = sheet.add(Element::BurstNeuron, 7.5, up);
+    let brake = sheet.add(Element::InhibitoryNeuron, 14.0, up);
+    let output = sheet.add(Element::ExcitatoryNeuron, 20.5, up);
     sheet.inhibitory(release);
     sheet.label(brake, "Brake");
     sheet.label(output, "Output");
-    sheet.current(brake, Nanoamperes(0.3), 10.0, up - 4.5);
-    sheet.current(output, Nanoamperes(0.3), 14.5, up - 4.5);
+    sheet.current(brake, Nanoamperes(0.3), 14.0, up + 6.0);
+    sheet.current(output, Nanoamperes(0.3), 20.5, up + 6.0);
     sheet.connect(sensor, release);
     sheet.lasting_inhibition(release, brake);
     sheet.lasting_inhibition(brake, output);
-    sheet.voltmeter(output, 17.0, up, 7.0, 4.0);
+    let below = sheet.row(5.0);
+    sheet.voltmeter(output, 2.5, below, 16.0, 5.0);
     sheet.text(
         "Press the touch sensor. Its neuron fires a burst that holds back the brake, \
          and the output fires for a while. Holding back a neuron that holds back another \
