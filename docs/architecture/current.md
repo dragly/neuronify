@@ -83,6 +83,8 @@ Most of these defaults can be changed in the inspector:
   or on a dendrite times the size of the cables there (about twice that for mammals),
   and 40 times more if inhibitory.
   It decays with 2 ms towards 0 mV, or 6 ms towards −70 mV if inhibitory.
+  The open conductance belongs to the cell it ends on:
+  when an ending is removed or moved, it stays there as a `LingeringConductance` and closes as before.
 - Static connection: a current synapse of 6 nA after 5 ms,
   decaying with 2 ms or as an alpha function, negative from an inhibitory source.
   From a touch sensor, it fires its neurons at once (`ImmediateFireSynapse`).
@@ -353,7 +355,7 @@ Older versions read into their own copies of the components,
 or another version's copy where the fields are the same,
 and their upgrades spell out the values they fill in instead of calling app code,
 so a change elsewhere cannot change how an old file loads.
-The upgrades end in the newest version's copies in `serialization/v20.rs`,
+The upgrades end in the newest version's copies in `serialization/v21.rs`,
 which `current::from_copies` turns into the app's components, with one arm for each.
 A test saves every component and reads it back through those copies,
 so it fails when an app component stops saving in the newest format:
@@ -379,6 +381,7 @@ so it fails when an app component stops saving in the newest format:
 | 18 | Adds `ConnectionMode`, the stroke chosen for the simulation. |
 | 19 | Splits each visual input into a picture (`VisualInput`) and a receptive field (`ReceptiveFieldCell`) wired to it, and adds `ConnectionDirection`, which connections a selected neuron's rings show. |
 | 20 | Adds `Script`, the times at which an element gets pressed. |
+| 21 | Adds `LingeringConductance`, the conductance a removed axon ending left open. |
 
 ## How the camera works
 
@@ -509,8 +512,8 @@ The main components:
 
 | Entity | Components |
 | --- | --- |
-| Neuron | `LeakyNeuron`, `NodeState`, `LeakCurrent`, `NeuronType`, `Label`, maybe `AdaptationCurrent` or `BurstCurrent`, and `CompartmentSoma` if compartmental |
-| Compartment | `Compartment`, `NodeState`, `NeuronType`, `SpatialDynamics`, maybe `Dendrite` |
+| Neuron | `LeakyNeuron`, `NodeState`, `LeakCurrent`, `NeuronType`, `Label`, maybe `AdaptationCurrent` or `BurstCurrent`, `CompartmentSoma` if compartmental, and `LingeringConductance` while a removed axon ending's conductance closes |
+| Compartment | `Compartment`, `NodeState`, `NeuronType`, `SpatialDynamics`, maybe `Dendrite` and `LingeringConductance` |
 | Cable | `Cable`, `Membrane`, maybe `Myelin`, and `CableState` once it has run |
 | Axon ending | `ConductanceSynapse`, `SynapseState` |
 | Static connection | `CurrentSynapse`, or `ImmediateFireSynapse` from a touch sensor |

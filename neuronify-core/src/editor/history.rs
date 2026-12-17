@@ -83,7 +83,8 @@ pub fn copy_edited(entity: EntityRef) -> EntityBuilder {
             | ComponentId::PendingEvents
             | ComponentId::ConnectionMode
             | ComponentId::ConnectionDirection
-            | ComponentId::Script => continue,
+            | ComponentId::Script
+            | ComponentId::LingeringConductance => continue,
         };
         copy(entity, &mut edited);
     }

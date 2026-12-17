@@ -1,7 +1,7 @@
 use hecs::{Component, Entity, EntityBuilder, EntityRef, NoSuchEntity, World};
 use neuronify_engine::{ChannelId, Density};
 
-use super::v20 as copies;
+use super::v21 as copies;
 use crate::components::*;
 use crate::measurement::firing_rate::{RatePlot, RateSeries};
 use crate::measurement::frame::RowOrder;
@@ -79,6 +79,7 @@ schema!(
     ReceptiveFieldCell,
     ConnectionDirection,
     Script,
+    LingeringConductance,
 );
 
 pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
@@ -162,6 +163,9 @@ pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
                     convert::<copies::ConnectionDirection, ConnectionDirection>
                 }
                 ComponentId::Script => convert::<copies::Script, Script>,
+                ComponentId::LingeringConductance => {
+                    convert::<copies::LingeringConductance, LingeringConductance>
+                }
             };
             convert(&entity, &mut components);
         }
@@ -265,6 +269,7 @@ same_fields! {
     PendingEvents { adaptation, burst, fire }
     CompartmentSoma { threshold }
     Script { presses }
+    LingeringConductance { excitatory, inhibitory }
 }
 
 same_variants! {

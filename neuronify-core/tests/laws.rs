@@ -1,11 +1,16 @@
 use glam::Vec3;
 use hecs::World;
 use neuronify_core::dendrites::spawn_dendrites;
-use neuronify_core::elements::{spawn_connection, Element};
+use neuronify_core::elements::{
+    spawn_cable, spawn_compartment, spawn_connection, spawn_dendrite_compartment, spawn_ending,
+    Element,
+};
+use neuronify_core::simulation::model::prepare;
 use neuronify_core::simulation::{step_simulation, Engine};
 use neuronify_core::stimuli::{CurrentClamp, Stimulus};
 use neuronify_core::{
-    Milliseconds, Nanoamperes, Seconds, DEFAULT_SPEED, SIMULATION_STEPS_PER_SECOND,
+    Milliseconds, Millivolts, Nanoamperes, NeuronType, NodeState, Preparation, Seconds,
+    DEFAULT_SPEED, SEGMENT_LENGTH, SIMULATION_STEPS_PER_SECOND, TERMINAL_THRESHOLD,
 };
 
 const STEPS_PER_CALL: u32 = 20;
@@ -110,5 +115,61 @@ fn a_compartmental_neuron_falls_silent_under_a_current_far_above_what_it_can_fol
             following > 0 && flooded == 0,
             "a {name} fires {flooded} times late at 30 nA and {following} at 3 nA"
         );
+    }
+}
+
+fn spike_passes_where_an_inhibitory_axon_was_removed(
+    preparation: Preparation,
+    after: Milliseconds,
+) -> bool {
+    const LENGTH: usize = 9;
+    let mut world = World::new();
+    let branch: Vec<_> = (1..=LENGTH)
+        .map(|step| {
+            let position = Vec3::Z * SEGMENT_LENGTH * step as f32;
+            spawn_dendrite_compartment(&mut world, position, NeuronType::Excitatory)
+        })
+        .collect();
+    for pair in branch.windows(2) {
+        spawn_cable(&mut world, pair[0], pair[1]);
+    }
+    let axon = spawn_compartment(&mut world, 30.0 * Vec3::X, NeuronType::Inhibitory);
+    let tip = spawn_compartment(&mut world, 28.0 * Vec3::X, NeuronType::Inhibitory);
+    spawn_cable(&mut world, axon, tip);
+    let ending = spawn_ending(&mut world, tip, branch[LENGTH / 2]);
+    prepare(&mut world, preparation);
+    let (mut engine, mut time) = (Engine::default(), Milliseconds::ZERO);
+    let mut wait = |world: &mut World, engine: &mut Engine, duration: Milliseconds| {
+        let end = time + duration;
+        let mut peak = Millivolts::NEG_INFINITY;
+        while time < end {
+            step_simulation(world, engine, &mut time, 1, None);
+            let far = world.get::<&NodeState>(branch[LENGTH - 1]).unwrap().voltage;
+            peak = peak.max(far);
+        }
+        peak
+    };
+    wait(&mut world, &mut engine, Milliseconds(50.0));
+    engine.fire(&world, axon);
+    wait(&mut world, &mut engine, Milliseconds(5.0));
+    world.despawn(ending).unwrap();
+    wait(&mut world, &mut engine, after);
+    engine.fire(&world, branch[0]);
+    wait(&mut world, &mut engine, Milliseconds(30.0)) > TERMINAL_THRESHOLD
+}
+
+#[test]
+fn an_inhibitory_axon_keeps_stopping_spikes_for_a_moment_after_it_is_removed() {
+    for preparation in [Preparation::Squid, Preparation::Mammal] {
+        let removed_just_now = Milliseconds(1.0);
+        assert!(!spike_passes_where_an_inhibitory_axon_was_removed(
+            preparation,
+            removed_just_now
+        ));
+        let removed_long_ago = Milliseconds(60.0);
+        assert!(spike_passes_where_an_inhibitory_axon_was_removed(
+            preparation,
+            removed_long_ago
+        ));
     }
 }

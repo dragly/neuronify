@@ -128,6 +128,10 @@ pub fn bound(world: &mut World) {
         );
         within(&mut synapse.delay, DELAYS, Milliseconds::ZERO);
     }
+    for lingering in world.query_mut::<&mut LingeringConductance>() {
+        within(&mut lingering.excitatory, CONDUCTANCES, Microsiemens::ZERO);
+        within(&mut lingering.inhibitory, CONDUCTANCES, Microsiemens::ZERO);
+    }
     for state in world.query_mut::<&mut SynapseState>() {
         within(&mut state.open, CONDUCTANCES, Microsiemens::ZERO);
         state.pending.retain(|time| time.is_finite());

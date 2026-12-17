@@ -102,6 +102,21 @@ struct CableLink {
     myelinated: bool,
 }
 
+#[derive(Clone, Copy)]
+struct BuiltEnding {
+    entity: Entity,
+    target: Entity,
+    source: NeuronType,
+}
+
+struct BuiltLingering {
+    entity: Entity,
+    source: NeuronType,
+    index: usize,
+}
+
+const FAINTEST_LINGERING: Microsiemens = Microsiemens(1e-6);
+
 pub struct Engine {
     network: Network,
     built_from: Option<u64>,
@@ -112,7 +127,8 @@ pub struct Engine {
     sources: Vec<Entity>,
     source_index: HashMap<Entity, usize>,
     generators: Vec<Entity>,
-    conductances: Vec<Entity>,
+    conductances: Vec<BuiltEnding>,
+    lingering: Vec<BuiltLingering>,
     currents: Vec<Entity>,
     adaptations: Vec<Entity>,
     bursts: Vec<Entity>,
@@ -390,6 +406,7 @@ impl Engine {
             source_index: HashMap::new(),
             generators: Vec::new(),
             conductances: Vec::new(),
+            lingering: Vec::new(),
             currents: Vec::new(),
             adaptations: Vec::new(),
             bursts: Vec::new(),
@@ -568,6 +585,7 @@ impl Engine {
         self.source_index.clear();
         self.generators.clear();
         self.conductances.clear();
+        self.lingering.clear();
         self.currents.clear();
         self.adaptations.clear();
         self.bursts.clear();
@@ -936,7 +954,11 @@ impl Engine {
                 for time in state.pending {
                     self.network.schedule(time, Target::Conductance(synapse));
                 }
-                self.conductances.push(entity);
+                self.conductances.push(BuiltEnding {
+                    entity,
+                    target: connection.to,
+                    source: neuron_type(world, connection.from),
+                });
             } else if let Ok(synapse) = world.get::<&CurrentSynapse>(entity) {
                 let Some(source) = self.source_of(connection.from) else {
                     continue;
@@ -970,6 +992,23 @@ impl Engine {
                     },
                     Milliseconds::ZERO,
                 );
+            }
+        }
+        let mut lingering: Vec<(Entity, LingeringConductance)> = world
+            .query::<(Entity, &LingeringConductance)>()
+            .iter()
+            .map(|(entity, lingering)| (entity, *lingering))
+            .collect();
+        lingering.sort_by_key(|(entity, _)| entity.id());
+        for (entity, lingering) in lingering {
+            let Some(target) = self.place(entity) else {
+                continue;
+            };
+            for source in [NeuronType::Excitatory, NeuronType::Inhibitory] {
+                let open = lingering.of(source);
+                if open > Microsiemens::ZERO {
+                    self.add_lingering(target.site(), entity, source, open);
+                }
             }
         }
         let clamps: Vec<(Site, Nanoamperes)> = self
@@ -1101,6 +1140,7 @@ impl Engine {
             }
         }
         self.store_adaptations(world);
+        self.store_lingering(world);
         if self.conductances.is_empty() && self.currents.is_empty() {
             return;
         }
@@ -1111,8 +1151,8 @@ impl Engine {
             }
         }
         let pending_for = |target| pending.get(&target).into_iter().flatten().copied();
-        for (index, &entity) in self.conductances.iter().enumerate() {
-            if let Ok(mut state) = world.get::<&mut SynapseState>(entity) {
+        for (index, ending) in self.conductances.iter().enumerate() {
+            if let Ok(mut state) = world.get::<&mut SynapseState>(ending.entity) {
                 state.open = self.network.conductances[index].open;
                 state.pending.clear();
                 state
@@ -1142,19 +1182,21 @@ impl Engine {
             .collect()
     }
 
-    pub fn store(&self, world: &mut World) {
+    pub fn store(&mut self, world: &mut World) {
         let preparation = Preparation::of(world);
         if self.built_from.is_some() && preparation != self.preparation {
             rest(world, preparation);
         } else {
             self.store_cells(world);
         }
-        for (index, &entity) in self.conductances.iter().enumerate() {
+        self.hand_over(world);
+        self.store_lingering(world);
+        for (index, ending) in self.conductances.iter().enumerate() {
             let state = SynapseState {
                 open: self.network.conductances[index].open,
                 pending: self.network.pending(Target::Conductance(index)),
             };
-            let _ = world.insert_one(entity, state);
+            let _ = world.insert_one(ending.entity, state);
         }
         for (index, &entity) in self.currents.iter().enumerate() {
             if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
@@ -1175,6 +1217,81 @@ impl Engine {
             state: self.network.random_state(),
         }
         .set_in(world);
+    }
+
+    fn hand_over(&mut self, world: &World) {
+        for index in 0..self.conductances.len() {
+            let BuiltEnding {
+                entity,
+                target,
+                source,
+            } = self.conductances[index];
+            let attached = world.satisfies::<&ConductanceSynapse>(entity)
+                && world
+                    .get::<&Connection>(entity)
+                    .is_ok_and(|connection| connection.to == target);
+            if attached {
+                continue;
+            }
+            let open = std::mem::take(&mut self.network.conductances[index].open);
+            let Some(place) = self.place(target) else {
+                continue;
+            };
+            if open < FAINTEST_LINGERING || !world.contains(target) {
+                continue;
+            }
+            let existing = self
+                .lingering
+                .iter()
+                .find(|built| built.entity == target && built.source == source)
+                .map(|built| built.index);
+            match existing {
+                Some(index) => self.network.conductances[index].open += open,
+                None => self.add_lingering(place.site(), target, source, open),
+            }
+        }
+    }
+
+    fn add_lingering(
+        &mut self,
+        site: Site,
+        entity: Entity,
+        source: NeuronType,
+        open: Microsiemens,
+    ) {
+        let kinetics = kinetics(source);
+        let index = self.network.add_conductance(Conductance {
+            site,
+            weight: Microsiemens::ZERO,
+            tau: kinetics.tau,
+            reversal: kinetics.reversal,
+            open,
+        });
+        self.lingering.push(BuiltLingering {
+            entity,
+            source,
+            index,
+        });
+    }
+
+    fn store_lingering(&self, world: &mut World) {
+        let mut totals: HashMap<Entity, LingeringConductance> = HashMap::new();
+        for built in &self.lingering {
+            *totals.entry(built.entity).or_default().of_mut(built.source) +=
+                self.network.conductances[built.index].open;
+        }
+        for (entity, lingering) in totals {
+            let faded = lingering.excitatory < FAINTEST_LINGERING
+                && lingering.inhibitory < FAINTEST_LINGERING;
+            match faded {
+                true => {
+                    let _ = world.remove_one::<LingeringConductance>(entity);
+                }
+                false => {
+                    let _ = world.insert_one(entity, lingering);
+                }
+            }
+        }
     }
 
     fn store_adaptations(&self, world: &mut World) {
@@ -1442,6 +1559,110 @@ mod tests {
 
     fn resting_dendrite() -> Millivolts {
         dendrite_receiving(&[])[0].1
+    }
+
+    struct Inhibited {
+        run: Run,
+        dendrite: Vec<Entity>,
+        ending: Entity,
+        open: Microsiemens,
+    }
+
+    const SITE: usize = 4;
+
+    fn inhibited_dendrite() -> Inhibited {
+        let mut world = World::new();
+        let dendrite = dendrite(&mut world);
+        let axon = axon_onto(&mut world, INHIBITORY, dendrite[SITE], 1.0);
+        let (ending, _) = world
+            .query::<(Entity, &Connection)>()
+            .with::<&ConductanceSynapse>()
+            .iter()
+            .next()
+            .unwrap();
+        let mut run = Run::new(world);
+        run.fire(axon);
+        let open = |run: &Run| run.world.get::<&SynapseState>(ending).unwrap().open;
+        while open(&run) == Microsiemens::ZERO && run.now() < Milliseconds(20.0) {
+            run.step();
+        }
+        let open = open(&run);
+        assert!(open > Microsiemens::ZERO);
+        Inhibited {
+            run,
+            dendrite,
+            ending,
+            open,
+        }
+    }
+
+    fn lingering(world: &World, node: Entity) -> Option<LingeringConductance> {
+        world
+            .get::<&LingeringConductance>(node)
+            .ok()
+            .map(|lingering| *lingering)
+    }
+
+    #[test]
+    fn a_removed_axon_ending_leaves_its_open_conductance_on_the_dendrite_once() {
+        let Inhibited {
+            mut run,
+            dendrite,
+            ending,
+            open,
+        } = inhibited_dendrite();
+        run.world.despawn(ending).unwrap();
+        run.engine.store(&mut run.world);
+        run.engine.store(&mut run.world);
+        assert_eq!(
+            lingering(&run.world, dendrite[SITE]),
+            Some(LingeringConductance {
+                excitatory: Microsiemens::ZERO,
+                inhibitory: open,
+            })
+        );
+        run.step();
+        let closing = lingering(&run.world, dendrite[SITE]).unwrap().inhibitory;
+        let decay = (-DT / INHIBITORY_TAU).exp();
+        assert!(
+            (closing - open * decay).abs() < open * 1e-9,
+            "{closing:?} {open:?}"
+        );
+    }
+
+    #[test]
+    fn an_axon_ending_moved_along_a_dendrite_leaves_its_open_conductance_behind() {
+        let Inhibited {
+            mut run,
+            dendrite,
+            ending,
+            open,
+        } = inhibited_dendrite();
+        run.world.get::<&mut Connection>(ending).unwrap().to = dendrite[SITE + 2];
+        run.step();
+        let left = lingering(&run.world, dendrite[SITE]).unwrap().inhibitory;
+        assert!(left > 0.99 * open && left < open);
+        assert_eq!(lingering(&run.world, dendrite[SITE + 2]), None);
+        let moved = run.world.get::<&SynapseState>(ending).unwrap().open;
+        assert_eq!(moved, Microsiemens::ZERO);
+    }
+
+    #[test]
+    fn a_lingering_conductance_is_gone_once_it_has_closed() {
+        let Inhibited {
+            mut run,
+            dendrite,
+            ending,
+            ..
+        } = inhibited_dendrite();
+        run.world.despawn(ending).unwrap();
+        run.step();
+        assert!(lingering(&run.world, dendrite[SITE]).is_some());
+        let end = run.now() + Milliseconds(200.0);
+        while run.now() < end {
+            run.step();
+        }
+        assert_eq!(lingering(&run.world, dendrite[SITE]), None);
     }
 
     #[test]
