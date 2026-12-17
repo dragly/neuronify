@@ -531,7 +531,10 @@ fn keeping_a_rhythm() -> World {
     }
     let hand = canvas.add(Element::Stimulus(Stimulus::TouchSensor), 2.0, up + 3.5);
     canvas.connect(hand, ring[0]);
-    canvas.text("Add a connection and press the touch sensor.");
+    canvas.text(
+        "Click the bottom left neuron and drag its connector to the top left one. \
+         Then press the touch sensor.",
+    );
     canvas.text("A loop is one of the simplest ways a brain keeps something going.");
     canvas.next("Axons", "tutorial/7_axons.neuronify");
     canvas.world
