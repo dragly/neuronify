@@ -357,7 +357,7 @@ pub fn adaptation() -> World {
 pub fn bursting() -> World {
     let mut sheet = Sheet::new();
     sheet.text(
-        "A bursting neuron answers a single spike with a quick run of them. \
+        "A bursting neuron fires a burst of spikes when triggered. \
          Press the touch sensor once.",
     );
     let up = sheet.row(5.0);
