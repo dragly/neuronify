@@ -81,6 +81,7 @@ mod v18;
 mod v19;
 mod v2;
 mod v20;
+mod v21;
 mod v3;
 mod v4;
 mod v5;
@@ -90,7 +91,7 @@ mod v8;
 mod v9;
 
 /// The world version that `save` writes.
-pub const WORLD_VERSION: u32 = 20;
+pub const WORLD_VERSION: u32 = 21;
 
 pub const CONTAINER_VERSION: u32 = 19;
 
@@ -128,6 +129,7 @@ const UPGRADES: [Upgrade; WORLD_VERSION as usize - 1] = [
     v18::upgrade_from_v17,
     v19::upgrade_from_v18,
     v20::upgrade_from_v19,
+    v21::upgrade_from_v20,
 ];
 
 pub struct SavedWorld {
@@ -502,6 +504,11 @@ fn read_world(version: u32, body: &[u8]) -> Result<SavedWorld, LoadError> {
         20 => {
             let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
             let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
+            (v20::deserialize(body)?, time, speed)
+        }
+        21 => {
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (current::deserialize(body)?, time, speed)
         }
         0 => return Err(Damage::WorldVersionZero.into()),
@@ -604,6 +611,10 @@ mod tests {
     const FIXTURE_TIME: Milliseconds = Milliseconds(2500.0);
     const FIXTURE_SPEED: f64 = 0.5;
     const FIXTURE_PRESSES: [Milliseconds; 2] = [Milliseconds(120.0), Milliseconds(2600.0)];
+    const FIXTURE_LINGERING: LingeringConductance = LingeringConductance {
+        excitatory: Microsiemens(0.0),
+        inhibitory: Microsiemens(0.03),
+    };
     const FIXTURE_SOMA: CompartmentSoma = CompartmentSoma {
         threshold: Millivolts(-25.0),
     };
@@ -1382,7 +1393,10 @@ mod tests {
     #[test]
     fn loads_version_20() {
         let saved = load(include_bytes!("serialization/fixtures/v20.neuronify")).unwrap();
-        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        assert_eq!(
+            composition(&saved.world),
+            composition(&fixture_world_of_version_20())
+        );
         let scripts: Vec<Script> = saved.world.query::<&Script>().iter().cloned().collect();
         assert_eq!(
             scripts,
@@ -1390,6 +1404,20 @@ mod tests {
                 presses: FIXTURE_PRESSES.to_vec()
             }]
         );
+        assert_eq!(saved.time, FIXTURE_TIME);
+    }
+
+    #[test]
+    fn loads_version_21() {
+        let saved = load(include_bytes!("serialization/fixtures/v21.neuronify")).unwrap();
+        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        let lingering: Vec<LingeringConductance> = saved
+            .world
+            .query::<&LingeringConductance>()
+            .iter()
+            .copied()
+            .collect();
+        assert_eq!(lingering, [FIXTURE_LINGERING]);
         assert_eq!(saved.time, FIXTURE_TIME);
     }
 
@@ -1665,7 +1693,7 @@ mod tests {
         let body = world_of(&parts).unwrap().bytes;
         let (_, body) = split_f64(body).unwrap();
         let (_, body) = split_f64(body).unwrap();
-        v20::deserialize(body).unwrap()
+        v21::deserialize(body).unwrap()
     }
 
     #[test]
@@ -1694,6 +1722,7 @@ mod tests {
                 open: Microsiemens(0.002),
                 pending: vec![Milliseconds(0.4)],
             },
+            FIXTURE_LINGERING,
         ));
         NeuronDisplay {
             voltage: true,
@@ -1780,6 +1809,18 @@ mod tests {
     }
 
     fn fixture_world() -> World {
+        let mut world = fixture_world_of_version_20();
+        let soma = world
+            .query::<Entity>()
+            .with::<&LeakyNeuron>()
+            .iter()
+            .next()
+            .unwrap();
+        world.insert_one(soma, FIXTURE_LINGERING).unwrap();
+        world
+    }
+
+    fn fixture_world_of_version_20() -> World {
         let mut world = fixture_world_of_version_19();
         let sensor = world
             .query::<(Entity, &TouchSensor)>()

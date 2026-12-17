@@ -415,7 +415,11 @@ pub struct Kinetics {
 }
 
 pub fn ending_kinetics(world: &World, from: Entity) -> Kinetics {
-    match neuron_type(world, from) {
+    kinetics(neuron_type(world, from))
+}
+
+pub fn kinetics(source: NeuronType) -> Kinetics {
+    match source {
         NeuronType::Excitatory => Kinetics {
             tau: EXCITATORY_TAU,
             reversal: EXCITATORY_REVERSAL,

@@ -213,6 +213,28 @@ pub struct ConductanceSynapse {
     pub delay: Milliseconds,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct LingeringConductance {
+    pub excitatory: Microsiemens,
+    pub inhibitory: Microsiemens,
+}
+
+impl LingeringConductance {
+    pub fn of(&self, source: NeuronType) -> Microsiemens {
+        match source {
+            NeuronType::Excitatory => self.excitatory,
+            NeuronType::Inhibitory => self.inhibitory,
+        }
+    }
+
+    pub fn of_mut(&mut self, source: NeuronType) -> &mut Microsiemens {
+        match source {
+            NeuronType::Excitatory => &mut self.excitatory,
+            NeuronType::Inhibitory => &mut self.inhibitory,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct SynapseState {
     pub open: Microsiemens,
