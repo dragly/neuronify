@@ -10,13 +10,13 @@ use crate::rendering::gpu_types::{ConnectionData, CylinderData, TileData};
 use crate::rendering::scene::Scene;
 use crate::rendering::shapes::glyph_color;
 use crate::rendering::tiles::TileShape;
-use crate::stimuli::drawing::{frame_lines, tile_at, tile_in, DARK, FRAME_LIFT};
+use crate::stimuli::drawing::{frame_lines, tile_at, tile_in, FRAME_LIFT};
 use crate::stimuli::visual_input::{
     direction_badge, Motion, VisualInput, DIRECTION_BADGE_RADIUS, RESOLUTION, VISUAL_INPUT_SIZE,
 };
 
-const TILE_FILL: f32 = 0.42;
-const LIT: f32 = 0.8;
+const TILE_FILL: f32 = 0.475;
+const LIT: f32 = 0.9;
 const BADGE_THICKNESS: f32 = 0.15;
 const GLYPH_LIFT: f32 = 0.04;
 const ARROW_HALF_LENGTH: f32 = 0.55;
@@ -26,21 +26,26 @@ const TURN_RADIUS: f32 = 0.45;
 const TURN_SWEEP: f32 = 1.5 * PI;
 const TURN_STEPS: usize = 12;
 
-pub const PICTURE_DOTS: TileShape = TileShape {
-    power: 2.0,
-    spacing: VISUAL_INPUT_SIZE / (RESOLUTION - 1) as f32,
+pub const PICTURE_SQUIRCLES: TileShape = TileShape {
+    power: 4.0,
+    spacing: VISUAL_INPUT_SIZE / RESOLUTION as f32,
 };
 
 pub fn tile_position(center: Vec3, column: usize, row: usize) -> Vec3 {
     tile_in(center, VISUAL_INPUT_SIZE, column, row)
 }
 
-fn gray(brightness: f64) -> Vec3 {
-    Vec3::splat(DARK + LIT * brightness as f32)
+fn light(brightness: f64) -> Vec3 {
+    dark_ground() + yellow() * LIT * brightness as f32
 }
 
 pub fn shapes(world: &World, scene: &mut Scene) {
-    scene.discs.extend(tiles(world));
+    for position in world.query::<&Position>().with::<&VisualInput>().iter() {
+        scene
+            .grounds
+            .push(Frame::square(position.position, VISUAL_INPUT_SIZE));
+    }
+    scene.picture_tiles.extend(tiles(world));
     badges(world, scene);
 }
 
@@ -52,7 +57,7 @@ fn tiles(world: &World) -> Vec<TileData> {
             tiles.push(TileData {
                 position: tile_at(position.position, VISUAL_INPUT_SIZE, index),
                 half_width,
-                color: gray(brightness).extend(1.0),
+                color: light(brightness).extend(1.0),
             });
         }
     }

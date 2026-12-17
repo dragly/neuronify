@@ -4,6 +4,7 @@ use glam::Vec3;
 use hecs::Entity;
 
 use crate::components::{hidden_connections, Connection, Milliseconds};
+use crate::measurement::frame::Frame;
 use crate::rendering::colors::Palette;
 use crate::rendering::connection_rings::collect_connection_rings;
 use crate::rendering::current_flow::collect_current_flow;
@@ -22,8 +23,9 @@ pub struct Scene {
     pub cylinders: Vec<CylinderData>,
     pub rings: Vec<TorusData>,
     pub transmitter: Vec<HaloData>,
-    pub discs: Vec<TileData>,
-    pub squircles: Vec<TileData>,
+    pub picture_tiles: Vec<TileData>,
+    pub field_tiles: Vec<TileData>,
+    pub grounds: Vec<Frame>,
 }
 
 impl Scene {
@@ -54,8 +56,9 @@ impl Scene {
         self.cylinders.extend(other.cylinders);
         self.rings.extend(other.rings);
         self.transmitter.extend(other.transmitter);
-        self.discs.extend(other.discs);
-        self.squircles.extend(other.squircles);
+        self.picture_tiles.extend(other.picture_tiles);
+        self.field_tiles.extend(other.field_tiles);
+        self.grounds.extend(other.grounds);
     }
 }
 
@@ -87,8 +90,9 @@ pub fn collect_scene_along(
         cylinders: collect_cylinders(world, radii, paths, palette),
         rings: Vec::new(),
         transmitter: Vec::new(),
-        discs: Vec::new(),
-        squircles: Vec::new(),
+        picture_tiles: Vec::new(),
+        field_tiles: Vec::new(),
+        grounds: Vec::new(),
     };
     scene.extend(collect_transmitter(
         world, paths, radii, palette, time, landings,

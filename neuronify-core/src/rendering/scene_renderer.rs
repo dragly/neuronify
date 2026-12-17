@@ -26,7 +26,9 @@ use crate::rendering::gpu_types::{
 use crate::rendering::halos::{collect_halos, create_halos};
 use crate::rendering::labels::{Drawn, LabelRenderer};
 use crate::rendering::lighting::{configure_lighting, set_theme_lighting, shaded};
-use crate::rendering::meter_backgrounds::{collect_meter_backgrounds, create_meter_backgrounds};
+use crate::rendering::meter_backgrounds::{
+    background, collect_meter_backgrounds, create_grounds, create_meter_backgrounds,
+};
 use crate::rendering::scene::{collect_scene_along, shown_paths};
 use crate::rendering::selection::{collect_selection, eraser_outline};
 use crate::rendering::spheres::soma_sphere;
@@ -34,7 +36,7 @@ use crate::rendering::tiles::create_tiles;
 use crate::rendering::tips::{collect_dangling, collect_tip};
 use crate::rendering::transmitter::Landings;
 use crate::stimuli::receptive_field::drawing::FIELD_SQUIRCLES;
-use crate::stimuli::visual_input::drawing::PICTURE_DOTS;
+use crate::stimuli::visual_input::drawing::PICTURE_SQUIRCLES;
 
 pub struct EditorMarks<'a> {
     pub drawn_connection: &'a [Vec3],
@@ -61,6 +63,8 @@ pub struct SceneRenderer {
     floor: MeshPipeline,
     meter_backgrounds: MeshPipeline,
     meter_background_buffer: InstanceBuffer<MeterBackgroundData>,
+    grounds: MeshPipeline,
+    ground_buffer: InstanceBuffer<MeterBackgroundData>,
     halos: MeshPipeline,
     halo_buffer: InstanceBuffer<HaloData>,
     landings: Landings,
@@ -68,10 +72,10 @@ pub struct SceneRenderer {
     sphere_buffer: InstanceBuffer<Sphere>,
     cylinders: Cylinders,
     cylinder_buffer: InstanceBuffer<CylinderData>,
-    discs: QuadPipeline,
-    disc_buffer: InstanceBuffer<TileData>,
-    squircles: QuadPipeline,
-    squircle_buffer: InstanceBuffer<TileData>,
+    picture_tiles: QuadPipeline,
+    picture_buffer: InstanceBuffer<TileData>,
+    field_tiles: QuadPipeline,
+    field_buffer: InstanceBuffer<TileData>,
     rings: Torus,
     ring_buffer: InstanceBuffer<TorusData>,
     wires: Arcs,
@@ -171,16 +175,16 @@ impl SceneRenderer {
             },
         )?;
 
-        let disc_buffer = InstanceBuffer::<TileData>::new(&application.device);
-        let discs = create_tiles(
+        let picture_buffer = InstanceBuffer::<TileData>::new(&application.device);
+        let picture_tiles = create_tiles(
             &application.rendering_descriptor(),
-            &disc_buffer,
-            PICTURE_DOTS,
+            &picture_buffer,
+            PICTURE_SQUIRCLES,
         )?;
-        let squircle_buffer = InstanceBuffer::<TileData>::new(&application.device);
-        let squircles = create_tiles(
+        let field_buffer = InstanceBuffer::<TileData>::new(&application.device);
+        let field_tiles = create_tiles(
             &application.rendering_descriptor(),
-            &squircle_buffer,
+            &field_buffer,
             FIELD_SQUIRCLES,
         )?;
 
@@ -213,6 +217,12 @@ impl SceneRenderer {
             &meter_background_buffer,
             &theme.palette(),
         )?;
+        let ground_buffer = InstanceBuffer::<MeterBackgroundData>::new(&application.device);
+        let grounds = create_grounds(
+            &application.rendering_descriptor(),
+            &application.device,
+            &ground_buffer,
+        )?;
         let halo_buffer = InstanceBuffer::<HaloData>::new(&application.device);
         let halos = create_halos(
             &application.rendering_descriptor(),
@@ -226,6 +236,8 @@ impl SceneRenderer {
             floor,
             meter_backgrounds,
             meter_background_buffer,
+            grounds,
+            ground_buffer,
             halos,
             halo_buffer,
             landings: Landings::default(),
@@ -233,10 +245,10 @@ impl SceneRenderer {
             sphere_buffer,
             cylinders,
             cylinder_buffer,
-            discs,
-            disc_buffer,
-            squircles,
-            squircle_buffer,
+            picture_tiles,
+            picture_buffer,
+            field_tiles,
+            field_buffer,
             rings,
             ring_buffer,
             wires,
@@ -358,10 +370,16 @@ impl SceneRenderer {
             .update(&application.device, &application.queue, &scene.spheres);
         self.cylinder_buffer
             .update(&application.device, &application.queue, &scene.cylinders);
-        self.disc_buffer
-            .update(&application.device, &application.queue, &scene.discs);
-        self.squircle_buffer
-            .update(&application.device, &application.queue, &scene.squircles);
+        self.picture_buffer.update(
+            &application.device,
+            &application.queue,
+            &scene.picture_tiles,
+        );
+        self.field_buffer
+            .update(&application.device, &application.queue, &scene.field_tiles);
+        let grounds: Vec<_> = scene.grounds.iter().map(background).collect();
+        self.ground_buffer
+            .update(&application.device, &application.queue, &grounds);
         self.ring_buffer
             .update(&application.device, &application.queue, &scene.rings);
         self.wire_buffer
@@ -390,11 +408,12 @@ impl SceneRenderer {
     pub fn render(&mut self, data: &mut RenderData) {
         self.floor.render(data);
         self.meter_backgrounds.render(data);
+        self.grounds.render(data);
         self.halos.render(data);
         self.spheres.render(data);
         self.cylinders.render(data);
-        self.discs.render(data);
-        self.squircles.render(data);
+        self.picture_tiles.render(data);
+        self.field_tiles.render(data);
         self.rings.render(data);
         self.wires.render(data);
         self.connection_lines.render(data);
