@@ -484,7 +484,7 @@ flowchart TB
 | Layer | Modules |
 | --- | --- |
 | Shell | `app` (owns the `World`, `Engine`, time, speed, library and autosave), `web`, `frame_clock`, `audio`, `window` |
-| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `report` (with `changes` and `dialog`), `app_icon`, `third_party`, `links`, `full_screen` |
+| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `edit_hint`, `settings`, `landing` (with About), `report` (with `changes` and `dialog`), `app_icon`, `third_party`, `links`, `full_screen` |
 | Editing | `editor` (with `targets`, `attach`, `drag` and `history`), `tools`, `tips`, `elements`, `dendrites` |
 | Simulation | `simulation` (`engine`, `model`, `mammal`, `stimulation`, `firing_rate`, `spatial`) |
 | Rendering | `rendering` (`World` to `Scene`, drawn by `SceneRenderer`) |
