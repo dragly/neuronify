@@ -320,8 +320,9 @@ impl Canvas {
 fn spikes() -> World {
     let mut canvas = Canvas::new();
     canvas.text(
-        "The blue spheres are excitatory neurons. They will fire spikes when stimulated, \
-         signals that can travel along the connection to other neurons to stimulate them too.",
+        "The blue spheres are excitatory neurons. When stimulated, they fire a spike. \
+         The spike is a signal that travels along the connection \
+         and stimulates the next neuron too.",
     );
     let up = canvas.row(2.4);
     let hand = canvas.add(Element::Stimulus(Stimulus::TouchSensor), 2.0, up);
@@ -329,10 +330,9 @@ fn spikes() -> World {
     let second = canvas.add(Element::ExcitatoryNeuron, 21.0, up);
     canvas.connect(hand, first);
     canvas.connect(first, second);
-    canvas.text("Press the touch sensor to trigger a spike.");
     canvas.text(
-        "The speed is of course much slower here. \
-         In your brain, everything is about 100 times faster than this.",
+        "Press the touch sensor to trigger a spike. It is much slower here than in your brain, \
+         where everything is about 100 times faster.",
     );
     canvas.next("Leak currents", "tutorial/2_leaks.neuronify");
     canvas.world
@@ -447,9 +447,9 @@ fn choosing() -> World {
     canvas.start_at(right, Millivolts(-80.0));
     canvas.text(
         "If you press the touch sensor on either side, \
-         its inhibitory neuron will pull the other side down.",
+         its inhibitory neuron will pull the other side down. \
+         This is called reciprocal inhibition.",
     );
-    canvas.text("This is called reciprocal inhibition.");
     canvas.next("Sharpening edges", "tutorial/5_sharpening_edges.neuronify");
     canvas.world
 }
