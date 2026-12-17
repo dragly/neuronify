@@ -3965,6 +3965,46 @@ fn the_add_and_connect_tools_pull_a_tip_too() {
 }
 
 #[test]
+fn pulling_the_tip_of_a_neuron_with_dendrites_grows_an_axon_onto_a_branch() {
+    for tool in [
+        Tool::Edit,
+        Tool::Place(Element::ExcitatoryNeuron),
+        Tool::StaticConnection,
+    ] {
+        let mut world = World::new();
+        let from = neuron(&mut world, at(0.0, 0.0));
+        let target = neuron(&mut world, at(0.0, 40.0));
+        for neuron in [from, target] {
+            spawn_dendrites(&mut world, neuron);
+        }
+        let dendrites = count::<Compartment>(&world);
+        let knob = crate::tips::tip(&world, from).unwrap().knob;
+        let branches = compartment_tree(&world, target);
+        let branch = branches
+            .iter()
+            .map(|&branch| position(&world, branch))
+            .min_by(|a, b| a.distance(knob).total_cmp(&b.distance(knob)))
+            .unwrap();
+        let mut editor = reaching(tool, REACH);
+        editor.selection = Some(from);
+        for position in straight(knob, branch) {
+            editor.edit(&mut world, position);
+            assert_eq!(editor.connection_being_drawn(&world), None, "{tool:?}");
+            assert_eq!(editor.pulled_tip(), Some(from), "{tool:?}");
+        }
+        editor.lift(&mut world);
+        assert!(branches.contains(&single_ending(&world).to), "{tool:?}");
+        assert!(!connected(&world, from, target), "{tool:?}");
+        assert!(count::<Compartment>(&world) > dendrites, "{tool:?}");
+        assert_eq!(count::<LeakyNeuron>(&world), 2, "{tool:?}");
+
+        editor.undo(&mut world);
+        assert_eq!(count::<Compartment>(&world), dendrites, "{tool:?}");
+        assert!(axon_endings(&world).is_empty(), "{tool:?}");
+    }
+}
+
+#[test]
 fn a_selected_neuron_offers_its_tip_for_another_connection() {
     let mut world = World::new();
     let from = neuron(&mut world, at(0.0, 0.0));

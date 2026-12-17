@@ -23,7 +23,7 @@ use crate::stimuli::visual_input::{
     direction_badge_at, spawn_picture_wire, VisualInput, VISUAL_INPUT_SIZE,
 };
 use crate::stimuli::{edge_toward, framed_size, CurrentClamp, GeneratorDynamics, Stimulus};
-use crate::tips::{tip_at, way_out};
+use crate::tips::{tip_at, way_out, TipKind};
 use crate::tools::{
     ConnectionHint, ConnectionMode, ConnectionOffer, ConnectionTool, Morphology, Stimulation,
     StimulationTool, Tool,
@@ -91,7 +91,7 @@ pub struct Editor {
     pub selection: Option<Entity>,
     pub touch_reach: f32,
     pressed_sensor: bool,
-    pulling: bool,
+    pulling: Option<TipKind>,
     placed: Option<Entity>,
     connected: HashSet<Entity>,
     connected_earlier: usize,
@@ -132,18 +132,22 @@ impl Editor {
 
     pub fn connection_being_drawn(&self, world: &World) -> Option<(Vec3, Vec3)> {
         let connection = self.connection_tool.as_ref()?;
-        let drawn = self.pulling
-            || match self.tool {
-                Tool::StaticConnection | Tool::Meter(_) => true,
-                Tool::Place(_) => !self.grows_axon(world, connection.from),
+        let drawn = match (self.pulling, self.tool) {
+            (Some(TipKind::Synapse), _) => true,
+            (Some(TipKind::Axon), _) => false,
+            (None, Tool::StaticConnection | Tool::Meter(_)) => true,
+            (None, Tool::Place(_)) => !self.grows_axon(world, connection.from),
+            (
+                None,
                 Tool::View
                 | Tool::Edit
                 | Tool::Axon
                 | Tool::MyelinatedAxon
                 | Tool::Dendrite
                 | Tool::Erase
-                | Tool::Stimulate => false,
-            };
+                | Tool::Stimulate,
+            ) => false,
+        };
         let end = self
             .ending
             .and_then(|ending| world.get::<&Position>(ending).ok())
@@ -167,16 +171,21 @@ impl Editor {
 
     pub fn axon_being_grown(&self, world: &World) -> Option<(Entity, Vec3, Vec3)> {
         let connection = self.connection_tool.as_ref()?;
-        let grows = match self.tool {
-            Tool::Axon | Tool::MyelinatedAxon => true,
-            Tool::Place(_) => self.grows_axon(world, connection.from),
-            Tool::View
-            | Tool::Edit
-            | Tool::Meter(_)
-            | Tool::StaticConnection
-            | Tool::Dendrite
-            | Tool::Erase
-            | Tool::Stimulate => false,
+        let grows = match (self.pulling, self.tool) {
+            (Some(TipKind::Axon), _) => true,
+            (Some(TipKind::Synapse), _) => false,
+            (None, Tool::Axon | Tool::MyelinatedAxon) => true,
+            (None, Tool::Place(_)) => self.grows_axon(world, connection.from),
+            (
+                None,
+                Tool::View
+                | Tool::Edit
+                | Tool::Meter(_)
+                | Tool::StaticConnection
+                | Tool::Dendrite
+                | Tool::Erase
+                | Tool::Stimulate,
+            ) => false,
         };
         let waits = self.soma_ahead.is_some();
         (grows && !waits).then_some((connection.from, connection.start, connection.end))
@@ -488,7 +497,7 @@ impl Editor {
         self.shortcut = None;
         self.wired = false;
         self.pressed_sensor = false;
-        self.pulling = false;
+        self.pulling = None;
         self.placed = None;
         self.ending = None;
         self.spot = None;
@@ -634,13 +643,18 @@ impl Editor {
             .recording
             .take()
             .unwrap_or_else(|| Recording::start(world));
-        let pan = if self.pulling {
-            self.extend_connection(world, position);
-            None
-        } else if pressed && self.tool == Tool::Edit && self.pull_tip(world, position) {
-            None
-        } else {
-            self.use_tool(world, &mut recording, position)
+        let pulled = pressed && self.tool == Tool::Edit && self.pull_tip(world, position);
+        let pan = match self.pulling {
+            _ if pulled => None,
+            Some(TipKind::Synapse) => {
+                self.extend_connection(world, position);
+                None
+            }
+            Some(TipKind::Axon) => {
+                self.extend_axon(world, &mut recording, position);
+                None
+            }
+            None => self.use_tool(world, &mut recording, position),
         };
         self.hold_drawing(world, &recording);
         self.recording = Some(recording);
@@ -700,16 +714,21 @@ impl Editor {
     }
 
     fn pull_tip(&mut self, world: &World, position: Vec3) -> bool {
-        let Some(tip) = self.tip_at(world, position) else {
+        let Some(tip) = self.take_tip(world, position) else {
             return false;
         };
         self.connection_tool = Some(tip);
-        self.pulling = true;
+        self.pulling.get_or_insert(TipKind::Synapse);
         true
     }
 
-    fn tip_at(&self, world: &World, position: Vec3) -> Option<ConnectionTool> {
-        tip_at(world, self.selection, position, self.touch_reach).map(|tip| ConnectionTool {
+    fn take_tip(&mut self, world: &World, position: Vec3) -> Option<ConnectionTool> {
+        let tip = tip_at(world, self.selection, position, self.touch_reach)?;
+        if tip.kind == TipKind::Axon {
+            self.pulling = Some(TipKind::Axon);
+            self.previous_creation = Some(tip.from);
+        }
+        Some(ConnectionTool {
             start: tip.center,
             end: position,
             from: tip.from,
@@ -718,8 +737,10 @@ impl Editor {
 
     pub fn pulled_tip(&self) -> Option<Entity> {
         let connection = self.connection_tool.as_ref()?;
-        let fresh = self.pulling || self.previous_creation == Some(connection.from);
-        fresh.then_some(connection.from)
+        match self.pulling {
+            Some(_) => self.selection,
+            None => (self.previous_creation == Some(connection.from)).then_some(connection.from),
+        }
     }
 
     fn stimulate(&mut self, _world: &mut World, position: Vec3) {
@@ -800,7 +821,7 @@ impl Editor {
     }
 
     pub fn hold_candidate(&self, world: &World, position: Vec3) -> Option<(Entity, Vec3)> {
-        if self.stimulation_tool.is_some() || self.pulling {
+        if self.stimulation_tool.is_some() || self.pulling.is_some() {
             return None;
         }
         let pressed = self.pressed.and_then(|pressed| {
@@ -895,7 +916,7 @@ impl Editor {
         };
         let connection = start_connection(candidates, position)
             .or_else(|| self.pull_offer(world, position))
-            .or_else(|| self.tip_at(world, position));
+            .or_else(|| self.take_tip(world, position));
         self.offer = None;
         let compartments = positions_with::<Compartment>(world);
         let under = Targets::new(world)
@@ -1023,7 +1044,7 @@ impl Editor {
             self.extend_connection(world, position);
         } else {
             self.connection_tool = start_connection(sources(world), position)
-                .or_else(|| self.tip_at(world, position))
+                .or_else(|| self.take_tip(world, position))
                 .or_else(|| {
                     picture_at(world, position).map(|picture| ConnectionTool {
                         start: position,

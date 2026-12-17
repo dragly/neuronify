@@ -8,9 +8,10 @@ use crate::constants::*;
 use crate::measurement::is_meter;
 use crate::rendering::colors::*;
 use crate::rendering::connections::picture_wire_points;
+use crate::rendering::cylinders::axon_radius;
 use crate::rendering::shapes::{shown_voltage, voltage_fraction};
 use crate::stimuli::{current_at, edge_toward, framed_size, GeneratorDynamics};
-use crate::tips::Tip;
+use crate::tips::{Tip, TipKind};
 
 /// Spacing between the joints along a connection, the same as between compartments.
 const JOINT_SPACING: f32 = 2.0 * NODE_RADIUS;
@@ -313,7 +314,12 @@ pub fn tip_path(
     palette: &Palette,
     time: Milliseconds,
 ) -> Option<ConnectionPath> {
-    dangling_path(world, tip.from, &[tip.root, tip.knob], palette, time)
+    let path = dangling_path(world, tip.from, &[tip.root, tip.knob], palette, time)?;
+    let radius = match tip.kind {
+        TipKind::Synapse => path.radius,
+        TipKind::Axon => axon_radius(&NeuronDisplay::of(world), Preparation::of(world)),
+    };
+    Some(ConnectionPath { radius, ..path })
 }
 
 pub fn dangling_path(
