@@ -6,6 +6,7 @@ use neuronify_core::dendrites::{compartment_tree, spawn_dendrites};
 use neuronify_core::elements::{
     spawn_cable, spawn_compartment, spawn_ending, spawn_internode, spawn_synapse, Element,
 };
+use neuronify_core::measurement::voltmeter::VoltmeterRange;
 use neuronify_core::measurement::Meter;
 use neuronify_core::note::drawing::{NOTE_FONT_DATA, NOTE_MARGIN, NOTE_TEXT_HEIGHT};
 use neuronify_core::note::{Annotation, Link, NoteSize};
@@ -220,13 +221,14 @@ impl Canvas {
         self.connect(source, to);
     }
 
-    fn voltmeter(&mut self, target: Entity, left: f32, up: f32, size: MeterSize) {
+    fn voltmeter(&mut self, target: Entity, left: f32, up: f32, size: MeterSize) -> Entity {
         let voltmeter =
             Meter::Voltmeter.spawn_measuring(&mut self.world, target, Canvas::at(left, up));
         *self
             .world
             .get::<&mut MeterSize>(voltmeter)
             .expect("meters spawn with a MeterSize") = size;
+        voltmeter
     }
 
     fn axon(&mut self, from: Entity, waypoints: &[(f32, f32)], to: Entity) -> Entity {
@@ -341,15 +343,14 @@ fn spikes() -> World {
 fn leaks() -> World {
     let mut canvas = Canvas::new();
     canvas.text(
-        "Press the touch sensor once. The neuron charges potential. \
-         This is shown as a brighter color. When it gets darker the charge leaks away. \
-         For this neuron, one press is not enough to make it fire.",
+        "Press the touch sensor once. The voltmeter shows how the charge builds up \
+         in the neuron and then leaks away.",
     );
     let up = canvas.row(5.0);
     let hand = canvas.add(Element::Stimulus(Stimulus::TouchSensor), 1.5, up);
     let neuron = canvas.add(Element::ExcitatoryNeuron, 7.5, up);
     canvas.synapse(hand, neuron, Nanoamperes(1.0), Milliseconds(2.0));
-    canvas.voltmeter(
+    let voltmeter = canvas.voltmeter(
         neuron,
         11.0,
         up,
@@ -358,17 +359,16 @@ fn leaks() -> World {
             height: 5.0,
         },
     );
+    *canvas
+        .world
+        .get::<&mut VoltmeterRange>(voltmeter)
+        .expect("voltmeters spawn with a VoltmeterRange") = VoltmeterRange {
+        minimum: Millivolts(-90.0),
+        maximum: Millivolts(-40.0),
+    };
     canvas.text(
-        "Try pressing quickly. That will make the incoming current larger than the leak current \
-         and the neuron fires.",
-    );
-    canvas.text(
-        "The voltmeter shows the neuron's membrane potential. \
-         It rests at −70 mV and fires a spike at −55 mV. \
-         When it fires, it will reset below the resting potential.",
-    );
-    canvas.text(
-        "A real spike lasts for about a millisecond, but in this model it lasts only for a moment.",
+        "Press several times quickly. When the membrane potential reaches −55 mV, \
+         the neuron fires a spike.",
     );
     canvas.next("Push and pull", "tutorial/3_push_and_pull.neuronify");
     canvas.world
