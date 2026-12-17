@@ -23,6 +23,7 @@ use crate::rendering::gpu_types::{
     ArcData, ConnectionData, CylinderData, HaloData, MeterBackgroundData, Sphere, TileData,
     TorusData,
 };
+use crate::rendering::grid::{collect_grid, FloorGrid, GRID_DOTS};
 use crate::rendering::halos::{collect_halos, create_halos};
 use crate::rendering::labels::{Drawn, LabelRenderer};
 use crate::rendering::lighting::{configure_lighting, set_theme_lighting, shaded};
@@ -52,6 +53,7 @@ pub struct EditorMarks<'a> {
     pub candidate: Option<Entity>,
     pub eraser: Option<Vec3>,
     pub pulled: Option<Entity>,
+    pub grid: Option<FloorGrid>,
 }
 
 const SHADOW_EXTENT_PER_CAMERA_DISTANCE: f32 = 2.0;
@@ -76,6 +78,8 @@ pub struct SceneRenderer {
     picture_buffer: InstanceBuffer<TileData>,
     field_tiles: QuadPipeline,
     field_buffer: InstanceBuffer<TileData>,
+    grid: QuadPipeline,
+    grid_buffer: InstanceBuffer<TileData>,
     rings: Torus,
     ring_buffer: InstanceBuffer<TorusData>,
     wires: Arcs,
@@ -181,6 +185,8 @@ impl SceneRenderer {
             &picture_buffer,
             PICTURE_SQUIRCLES,
         )?;
+        let grid_buffer = InstanceBuffer::<TileData>::new(&application.device);
+        let grid = create_tiles(&application.rendering_descriptor(), &grid_buffer, GRID_DOTS)?;
         let field_buffer = InstanceBuffer::<TileData>::new(&application.device);
         let field_tiles = create_tiles(
             &application.rendering_descriptor(),
@@ -249,6 +255,8 @@ impl SceneRenderer {
             picture_buffer,
             field_tiles,
             field_buffer,
+            grid,
+            grid_buffer,
             rings,
             ring_buffer,
             wires,
@@ -380,6 +388,12 @@ impl SceneRenderer {
         let grounds: Vec<_> = scene.grounds.iter().map(background).collect();
         self.ground_buffer
             .update(&application.device, &application.queue, &grounds);
+        let grid = marks
+            .grid
+            .map(|grid| collect_grid(&grid, theme))
+            .unwrap_or_default();
+        self.grid_buffer
+            .update(&application.device, &application.queue, &grid);
         self.ring_buffer
             .update(&application.device, &application.queue, &scene.rings);
         self.wire_buffer
@@ -407,6 +421,7 @@ impl SceneRenderer {
 
     pub fn render(&mut self, data: &mut RenderData) {
         self.floor.render(data);
+        self.grid.render(data);
         self.meter_backgrounds.render(data);
         self.grounds.render(data);
         self.halos.render(data);

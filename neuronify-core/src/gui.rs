@@ -1,4 +1,5 @@
 mod attach_ring;
+mod edit_hint;
 mod empty_scene;
 mod hitboxes;
 mod hold_ring;
@@ -96,6 +97,7 @@ pub struct Controls<'a> {
     pub fps: Hertz,
     pub saving: Saving,
     pub stimulate_pulse: Option<Seconds>,
+    pub edit_hint: Option<Seconds>,
 }
 
 #[derive(Default)]
@@ -215,6 +217,11 @@ impl Gui {
                 empty_scene::callout(context, theme, buttons.add, CalloutSide::Beside);
             }
         }
+        if editing {
+            let canvas = canvas_area(context.content_rect(), self.rail.is_shown());
+            let top = pos2(canvas.center().x, canvas.top() + MARGIN);
+            edit_hint::show(context, theme, controls.edit_hint, top);
+        }
         let quiet = !self.rail.is_open() && !self.menu_open;
         if let (Some(age), Some(buttons)) = (controls.stimulate_pulse, &rail.buttons) {
             if quiet {
@@ -305,6 +312,9 @@ impl Gui {
                 vec2(-MARGIN, MARGIN),
                 |ui| fab(ui, chrome, Icon::Check, "Done", true),
             );
+            let canvas = canvas_area(context.content_rect(), false);
+            let top = pos2(canvas.center().x, canvas.top() + FAB_GAP);
+            edit_hint::show(context, theme, controls.edit_hint, top);
             if done.clicked() {
                 controls.editor.selection = None;
                 controls.editor.tool = Tool::View;

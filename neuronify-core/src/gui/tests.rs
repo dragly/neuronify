@@ -107,6 +107,7 @@ impl Harness {
                 fps: Hertz(60.0),
                 saving: *saving,
                 stimulate_pulse: None,
+                edit_hint: None,
             };
             if let Some(picked) = gui.show(ui.ctx(), controls) {
                 *choice = Some(picked);
