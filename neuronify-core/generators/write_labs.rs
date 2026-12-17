@@ -849,11 +849,5 @@ fn direction_selectivity() -> World {
          Tap the arrow on the picture: now the inhibition comes first and vetoes them. \
          At 1 Hz the inhibition fades before the excitation comes.",
     );
-    sheet.text(
-        "Barlow and Levick found this veto in the rabbit retina in 1965, \
-         repeated across small subunits of one cell. \
-         There the subunits are dendrite branches, inhibited by starburst amacrine cells. \
-         Here each one is a neuron, and Output stands for the whole cell.",
-    );
     sheet.world
 }
