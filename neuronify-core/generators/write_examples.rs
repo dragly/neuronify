@@ -552,22 +552,23 @@ pub fn feedback_loops() -> World {
         ("Faster", Element::ExcitatoryNeuron),
         ("Slower", Element::InhibitoryNeuron),
     ] {
-        let up = sheet.row(9.0);
-        let input = sheet.add(Element::ExcitatoryNeuron, 5.5, up + 2.5);
-        sheet.current(input, Nanoamperes(0.3), 1.5, up + 2.5);
-        let output = sheet.add(Element::ExcitatoryNeuron, 9.5, up - 0.5);
-        let partner = sheet.add(partner_element, 9.5, up - 4.0);
+        let up = sheet.row(4.0);
+        let input = sheet.add(Element::ExcitatoryNeuron, 7.5, up);
+        sheet.current(input, Nanoamperes(0.3), 1.5, up);
+        let output = sheet.add(Element::ExcitatoryNeuron, 14.5, up);
+        let partner = sheet.add(partner_element, 21.5, up);
         sheet.label(input, "Input");
         sheet.label(output, name);
         sheet.synapse(input, output, Nanoamperes(3.0));
         sheet.synapse(output, partner, Nanoamperes(3.0));
         sheet.synapse(partner, output, Nanoamperes(3.0));
-        sheet.spike_detector(&[input, output], 13.0, up + 1.0, 11.0, 6.0);
+        let below = sheet.row(5.0);
+        sheet.spike_detector(&[input, output], 9.5, below, 13.5, 5.0);
     }
     sheet.text(
         "The excitatory loop keeps itself going and fires much faster than its input. \
          The inhibitory loop slows its output down. \
-         These are positive and negative feedback.",
+         These are positive and negative feedback loops.",
     );
     sheet.world
 }
