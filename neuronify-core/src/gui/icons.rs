@@ -585,6 +585,13 @@ pub fn paint_tool(
     let origin = rect.center() - Vec2::splat(GLYPH_GRID / 2.0) * scale;
     let at = |x: f32, y: f32| origin + vec2(x, y) * scale;
     let stroke = |width: f32, color: Color32| Stroke::new(width * scale, color);
+    let gauged_neuron = |gauge: glam::Vec3| {
+        sphere(painter, at(16.0, 16.0), 8.5 * scale, excitatory);
+        painter.add(Shape::line(
+            arc(at(16.0, 16.0), 12.5 * scale, -0.25 * TAU, 0.42 * TAU),
+            stroke(2.4, linear(gauge)),
+        ));
+    };
     match tool {
         Tool::Place(element) if morphology == Morphology::Compartmental && element.is_neuron() => {
             paint_compartmental(painter, element, rect, theme, color)
@@ -602,21 +609,8 @@ pub fn paint_tool(
             10.0 * scale,
             linear(palette.inhibitory),
         ),
-        Tool::Place(Element::AdaptiveNeuron) => {
-            sphere(painter, at(16.0, 16.0), 8.5 * scale, excitatory);
-            painter.add(Shape::line(
-                arc(at(16.0, 16.0), 12.5 * scale, -0.25 * TAU, 0.42 * TAU),
-                stroke(2.4, linear(adaptation_gauge_color())),
-            ));
-        }
-        Tool::Place(Element::BurstNeuron) => {
-            sphere(painter, at(13.5, 16.0), 9.5 * scale, excitatory);
-            painter.rect_filled(
-                Rect::from_min_max(at(25.0, 8.0), at(28.5, 24.0)),
-                1.75 * scale,
-                linear(burst_gauge_color()),
-            );
-        }
+        Tool::Place(Element::AdaptiveNeuron) => gauged_neuron(adaptation_gauge_color()),
+        Tool::Place(Element::BurstNeuron) => gauged_neuron(burst_gauge_color()),
         Tool::Place(Element::Stimulus(stimulus)) => stimulus.icon(&Glyph {
             painter,
             chrome,

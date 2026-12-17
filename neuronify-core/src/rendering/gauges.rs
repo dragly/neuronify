@@ -1,5 +1,5 @@
 //! Gauges for how strongly the adaptation and burst currents act on a neuron right now:
-//! a ring around the soma that fills for adaptation, and a bar beside it for bursting.
+//! a ring around the soma that fills, in its own colour for each of the two.
 //! They face the camera and cast no shadows.
 
 use glam::{Quat, Vec3};
@@ -24,8 +24,7 @@ const TRACK_MIX: f32 = 0.7;
 const LIFT: f32 = 0.5 * NODE_RADIUS;
 const RING_RADIUS: f32 = 1.32 * NODE_RADIUS;
 const RING_THICKNESS: f32 = 0.075 * NODE_RADIUS;
-const BAR_LENGTH: f32 = 1.8 * NODE_RADIUS;
-const BAR_THICKNESS: f32 = 0.14 * NODE_RADIUS;
+const RING_STEP: f32 = 0.22 * NODE_RADIUS;
 
 pub struct GaugeRenderer {
     spheres: Spheres,
@@ -128,6 +127,22 @@ fn burst_level(burst: &BurstCurrent) -> f32 {
     (burst.boost / burst.peak.max(Nanoamperes(f64::MIN_POSITIVE))).clamp(0.0, 1.0) as f32
 }
 
+fn levels(world: &hecs::World, neuron: Entity) -> Vec<(f32, Vec3)> {
+    let adaptation = world
+        .get::<&AdaptationCurrent>(neuron)
+        .ok()
+        .map(|adaptation| (adaptation_level(&adaptation), adaptation_gauge_color()));
+    let burst = world
+        .get::<&BurstCurrent>(neuron)
+        .ok()
+        .map(|burst| (burst_level(&burst), burst_gauge_color()));
+    adaptation.into_iter().chain(burst).collect()
+}
+
+fn ring_radius(index: usize) -> f32 {
+    RING_RADIUS + RING_STEP * index as f32
+}
+
 fn collect_gauges(
     world: &hecs::World,
     palette: &Palette,
@@ -142,15 +157,8 @@ fn collect_gauges(
         .with::<&LeakyNeuron>()
         .iter()
     {
-        let adaptation = world
-            .get::<&AdaptationCurrent>(entity)
-            .ok()
-            .map(|adaptation| adaptation_level(&adaptation));
-        let burst = world
-            .get::<&BurstCurrent>(entity)
-            .ok()
-            .map(|burst| burst_level(&burst));
-        if adaptation.is_none() && burst.is_none() {
+        let levels = levels(world, entity);
+        if levels.is_empty() {
             continue;
         }
         let track = palette
@@ -162,10 +170,11 @@ fn collect_gauges(
         let center = position.position + normal * LIFT;
         let front = normal * 0.04;
 
-        if let Some(level) = adaptation {
+        for (index, (level, color)) in levels.into_iter().enumerate() {
+            let radius = ring_radius(index);
             gauges.rings.push(TorusData {
                 position: center,
-                major_radius: RING_RADIUS,
+                major_radius: radius,
                 rotation: Quat::from_rotation_arc(Vec3::Y, normal),
                 color: track,
                 minor_radius: RING_THICKNESS,
@@ -175,49 +184,21 @@ fn collect_gauges(
                 let points: Vec<Vec3> = (0..=steps)
                     .map(|step| {
                         let angle = std::f32::consts::TAU * level * step as f32 / steps as f32;
-                        center + front + (up * angle.cos() + right * angle.sin()) * RING_RADIUS
+                        center + front + (up * angle.cos() + right * angle.sin()) * radius
                     })
                     .collect();
-                gauges.stroke(&points, 1.3 * RING_THICKNESS, adaptation_gauge_color());
-            }
-        }
-
-        if let Some(level) = burst {
-            let bottom = center + right * bar_offset(adaptation.is_some()) - up * 0.5 * BAR_LENGTH;
-            gauges.stroke(&[bottom, bottom + up * BAR_LENGTH], BAR_THICKNESS, track);
-            if level > 0.005 {
-                gauges.stroke(
-                    &[bottom + front, bottom + front + up * BAR_LENGTH * level],
-                    1.2 * BAR_THICKNESS,
-                    burst_gauge_color(),
-                );
+                gauges.stroke(&points, 1.3 * RING_THICKNESS, color);
             }
         }
     }
     gauges
 }
 
-fn bar_offset(adaptation: bool) -> f32 {
-    if adaptation {
-        1.75 * NODE_RADIUS
-    } else {
-        1.6 * NODE_RADIUS
-    }
-}
-
 pub fn gauge_reach(world: &hecs::World, neuron: hecs::Entity) -> f32 {
-    let adaptation = world.get::<&AdaptationCurrent>(neuron).is_ok();
-    let ring = if adaptation {
-        RING_RADIUS + RING_THICKNESS
-    } else {
-        0.0
-    };
-    let bar = if world.get::<&BurstCurrent>(neuron).is_ok() {
-        bar_offset(adaptation).hypot(0.5 * BAR_LENGTH) + BAR_THICKNESS
-    } else {
-        0.0
-    };
-    ring.max(bar)
+    match levels(world, neuron).len() {
+        0 => 0.0,
+        rings => ring_radius(rings - 1) + RING_THICKNESS,
+    }
 }
 
 #[cfg(test)]
@@ -235,15 +216,22 @@ mod tests {
     }
 
     #[test]
-    fn adaptation_gets_a_ring_and_bursting_a_bar() {
+    fn adaptation_and_bursting_each_get_a_ring_in_their_own_color() {
         let mut world = hecs::World::new();
         neuron(&mut world);
         let adaptive = neuron(&mut world);
-        world
-            .insert_one(adaptive, AdaptationCurrent::default())
-            .unwrap();
+        let adaptation = AdaptationCurrent {
+            conductance: Microsiemens(0.02),
+            ..Default::default()
+        };
+        world.insert_one(adaptive, adaptation).unwrap();
         let bursting = neuron(&mut world);
-        world.insert_one(bursting, BurstCurrent::default()).unwrap();
+        let burst = BurstCurrent::default();
+        let running = BurstCurrent {
+            boost: burst.peak,
+            ..burst
+        };
+        world.insert_one(bursting, running).unwrap();
 
         let gauges = collect_gauges(
             &world,
@@ -252,8 +240,13 @@ mod tests {
             Vec3::NEG_Y,
             Vec3::X,
         );
-        assert_eq!(gauges.rings.len(), 1);
-        assert_eq!(gauges.cylinders.len(), 1);
+        assert_eq!(gauges.rings.len(), 2);
+        for color in [adaptation_gauge_color(), burst_gauge_color()] {
+            assert!(gauges
+                .cylinders
+                .iter()
+                .any(|piece| piece.start_color == color));
+        }
     }
 
     #[test]
