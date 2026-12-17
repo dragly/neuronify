@@ -655,7 +655,9 @@ fn inhibition_on_a_branch() -> World {
     canvas.text(
         "The neuron in the middle is inhibitory and fires all the time. \
          Its red axon ends partway down the dendrites, \
-         between the top branches and the cell body.",
+         between the top branches and the cell body. \
+         The red dots on the dendrite are transmitter from the inhibitory neuron. \
+         They shrink as its channels close.",
     );
     let up = canvas.row(25.0);
     let receiver = canvas.add(Element::ExcitatoryNeuron, 18.0, up - 4.5);
