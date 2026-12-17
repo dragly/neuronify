@@ -80,11 +80,7 @@ impl Pattern {
         match self {
             Pattern::Bar => {
                 let center = 1.4 * phase - 0.7;
-                if (across - center).abs() < 0.075 {
-                    1.0
-                } else {
-                    0.0
-                }
+                covered(0.075 - (across - center).abs())
             }
             Pattern::Grating => 0.5 + 0.5 * (TAU * (3.0 * across - phase)).sin(),
             Pattern::Dot => {
@@ -92,11 +88,7 @@ impl Pattern {
                     x - 0.25 * (TAU * phase).cos(),
                     y - 0.25 * (TAU * phase).sin(),
                 );
-                if dx * dx + dy * dy < 0.12 * 0.12 {
-                    1.0
-                } else {
-                    0.0
-                }
+                covered(0.12 - dx.hypot(dy))
             }
         }
     }
@@ -104,6 +96,10 @@ impl Pattern {
 
 pub fn grid(index: usize) -> f64 {
     -0.5 + index as f64 / (RESOLUTION - 1) as f64
+}
+
+fn covered(inside: f64) -> f64 {
+    (inside * (RESOLUTION - 1) as f64 + 0.5).clamp(0.0, 1.0)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -261,16 +257,16 @@ mod tests {
             ..input.clone()
         }
         .picture();
-        let lit: Vec<Vec3> = picture
+        let lit: Vec3 = picture
             .iter()
             .enumerate()
-            .filter(|(_, &brightness)| brightness > 0.99)
-            .map(|(index, _)| {
+            .map(|(index, &brightness)| {
                 drawing::tile_position(Vec3::ZERO, index % RESOLUTION, index / RESOLUTION)
                     .with_y(0.0)
+                    * brightness as f32
             })
-            .collect();
-        lit.iter().sum::<Vec3>() / lit.len() as f32
+            .sum();
+        lit / picture.iter().sum::<f64>() as f32
     }
 
     #[test]
@@ -320,5 +316,31 @@ mod tests {
         assert_eq!(direction_badge_at(&world, center), None);
         world.get::<&mut VisualInput>(picture).unwrap().speed = Hertz(0.0);
         assert_eq!(direction_badge_at(&world, badge), None);
+    }
+
+    #[test]
+    fn a_moving_bar_or_dot_lights_the_pixels_at_its_edge_partly_and_fades_them() {
+        for pattern in [Pattern::Bar, Pattern::Dot] {
+            let picture_at = |phase: f64| {
+                VisualInput {
+                    pattern,
+                    pattern_angle: 0.3,
+                    phase,
+                    ..Default::default()
+                }
+                .picture()
+            };
+            let pictures: Vec<Vec<f64>> = (0..=1000)
+                .map(|step| picture_at(step as f64 / 1000.0))
+                .collect();
+            assert!(pictures[430]
+                .iter()
+                .any(|&brightness| brightness > 0.05 && brightness < 0.95));
+            let largest_jump = pictures
+                .windows(2)
+                .flat_map(|pair| pair[0].iter().zip(&pair[1]).map(|(a, b)| (a - b).abs()))
+                .fold(0.0, f64::max);
+            assert!(largest_jump < 0.1, "{pattern:?} {largest_jump}");
+        }
     }
 }
