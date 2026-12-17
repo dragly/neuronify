@@ -4,7 +4,7 @@ runs = ["alone"]
 [elements]
 "excitatory neuron" = 10
 "inhibitory neuron" = 5
-note = 3
+note = 2
 "receptive field" = 5
 "spike detector" = 1
 synapse = 22
