@@ -3,8 +3,11 @@ use std::collections::HashMap;
 
 use crate::audio::{schedule, Speakers};
 use crate::camera;
-use crate::components::{Milliseconds, NeuronType, Position};
-use crate::constants::{DEFAULT_SPEED, PHYSICS_STEPS_PER_SECOND, SIMULATION_STEPS_PER_SECOND};
+use crate::components::{Milliseconds, NeuronType, Position, Seconds};
+use crate::constants::{
+    DEFAULT_SPEED, FLOOR_HEIGHT, PHYSICS_STEPS_PER_SECOND, SIMULATION_STEPS_PER_SECOND,
+};
+use crate::edit_hint::EditHint;
 use crate::editor::{Editor, Pan, Targets};
 use crate::examples::{self, Example, ExamplesShown};
 use crate::feedback::{self, Feedback, Pointer};
@@ -18,12 +21,13 @@ use crate::library::{Autosave, Library, UNTITLED};
 use crate::measurement::loudspeaker::{take_heard, Loudspeaker};
 use crate::measurement::Meter;
 use crate::note::Link;
+use crate::rendering::grid::FloorGrid;
 use crate::rendering::{canvas_bounds, EditorMarks, SceneRenderer, Theme};
 use crate::report::changes::Changes;
 use crate::report::dialog::{ReportChoice, ReportDialog};
 use crate::report::{ExampleCopy, Report};
 use crate::serialization::{Details, LoadError, Meta, SaveError, SavedWorld};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use visula::winit::dpi::PhysicalPosition;
 use visula::winit::event::{ElementState, Event, MouseButton, TouchPhase, WindowEvent};
 use visula::{CustomEvent, RenderData, ShadowRenderData};
@@ -108,6 +112,7 @@ pub struct Neuronify {
     inertia: Inertia,
     caught: bool,
     fire_hint: FireHint,
+    edit_hint: EditHint,
     renderer: SceneRenderer,
     frame_clock: FrameClock,
     simulation_clock: StepClock,
@@ -387,6 +392,7 @@ impl Neuronify {
             inertia: Inertia::default(),
             caught: false,
             fire_hint: FireHint::default(),
+            edit_hint: EditHint::default(),
             renderer,
             frame_clock: FrameClock::default(),
             simulation_clock: StepClock::default(),
@@ -418,6 +424,7 @@ impl Neuronify {
 
     fn press_pointer(&mut self, application: &mut visula::Application) {
         self.mouse.press(input::now());
+        self.edit_hint.press(self.editor.selection);
         self.handle_tool(application);
     }
 
@@ -482,10 +489,21 @@ impl Neuronify {
     }
 
     fn tap(&mut self, application: &visula::Application) {
-        let answered = self.answer_tap(application);
+        let tapped_at = self
+            .mouse
+            .position
+            .map(|position| camera::ground_position(application, position));
+        let hinted = self.edit_hint.tap(
+            &self.world,
+            self.editor.picked(),
+            tapped_at,
+            self.editor.tool,
+            input::now(),
+        );
+        let answered = self.answer_tap(application) || hinted;
         if self.editing() {
             self.editor.snap_back(&mut self.world);
-            if self.editor.tap_while_editing() {
+            if self.editor.tap_while_editing() && !hinted {
                 self.tapped_background = true;
             } else if !answered {
                 self.editor.offer_connection(&self.world, input::now());
@@ -609,6 +627,48 @@ impl Neuronify {
             center.y as f32 / pixels_per_point - FIRE_HINT_LIFT,
         );
         gui::fire_hint(context, self.theme, tip, shown);
+    }
+
+    fn floor_grid(&self, application: &visula::Application) -> Option<FloorGrid> {
+        if !self.editing() {
+            return None;
+        }
+        let ground = camera::positions_at_height(application, FLOOR_HEIGHT);
+        let width = f64::from(application.config.width);
+        let height = f64::from(application.config.height);
+        let camera = &application.camera_controller.current_transform;
+        let center = Vec2::new(camera.center.x, camera.center.z);
+        let reach = Vec2::splat(4.0 * camera.distance);
+        let seen = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)].map(|(x, y)| {
+            let point = ground(PhysicalPosition::new(x, y));
+            let point = Vec2::new(point.x, point.z);
+            match point.is_finite() {
+                true => point.clamp(center - reach, center + reach),
+                false => center,
+            }
+        });
+        let from = seen
+            .iter()
+            .fold(Vec2::INFINITY, |least, &point| least.min(point));
+        let to = seen
+            .iter()
+            .fold(Vec2::NEG_INFINITY, |most, &point| most.max(point));
+        let shown = self
+            .edit_hint
+            .shown(&self.world, self.editor.tool, input::now());
+        Some(FloorGrid {
+            from,
+            to,
+            flash: crate::edit_hint::flash(shown),
+        })
+    }
+
+    fn edit_hint_shown(&mut self) -> Option<Seconds> {
+        if !self.editing() {
+            self.edit_hint.dismiss();
+        }
+        self.edit_hint
+            .shown(&self.world, self.editor.tool, input::now())
     }
 
     fn connection_hint(&mut self) -> Option<ConnectionHint> {
@@ -821,6 +881,7 @@ impl Neuronify {
         self.editor.forget_world();
         self.gui.forget_world();
         self.fire_hint.forget_world();
+        self.edit_hint.forget_world();
         self.feedback = Feedback::default();
         self.report = None;
         self.landing = None;
@@ -1098,6 +1159,7 @@ impl visula::Simulation for Neuronify {
                 candidate,
                 eraser: self.eraser(application),
                 pulled: self.editor.pulled_tip(),
+                grid: self.floor_grid(application),
             },
         );
     }
@@ -1163,6 +1225,7 @@ impl visula::Simulation for Neuronify {
         let drawing = feedback.shows_loupe(&pointer);
         let speed = self.speed;
         let stimulate_pulse = self.fire_hint.pulse(self.editor.tool, input::now());
+        let edit_hint = self.edit_hint_shown();
         let controls = gui::Controls {
             editor: &mut self.editor,
             world: &mut self.world,
@@ -1173,6 +1236,7 @@ impl visula::Simulation for Neuronify {
             fps: self.frame_clock.fps(),
             saving: self.saving,
             stimulate_pulse,
+            edit_hint,
         };
         let chosen = match drawing {
             true => None,

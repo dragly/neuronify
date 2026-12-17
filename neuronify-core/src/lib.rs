@@ -4,6 +4,7 @@ pub mod camera;
 pub mod components;
 pub mod constants;
 pub mod dendrites;
+pub mod edit_hint;
 pub mod editor;
 pub mod elements;
 pub mod examples;
