@@ -2,7 +2,7 @@ seconds = 10.0
 runs = ["alone", "sensor 1"]
 
 [elements]
-"dendrite compartment" = 32
+"dendrite compartment" = 64
 "excitatory neuron" = 2
 link = 1
 note = 2
