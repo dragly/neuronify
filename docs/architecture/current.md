@@ -85,6 +85,9 @@ Most of these defaults can be changed in the inspector:
   It decays with 2 ms towards 0 mV, or 6 ms towards −70 mV if inhibitory.
   The open conductance belongs to the cell it ends on:
   when an ending is removed or moved, it stays there as a `LingeringConductance` and closes as before.
+  An inhibitory ending on a dendrite stops passing spikes but barely moves its voltage,
+  so each puff of its transmitter stays on the dendrite (`rendering::transmitter::patches`),
+  with a shrinking area that follows the conductance it opened.
 - Static connection: a current synapse of 6 nA after 5 ms,
   decaying with 2 ms or as an alpha function, negative from an inhibitory source.
   From a touch sensor, it fires its neurons at once (`ImmediateFireSynapse`).

@@ -13,7 +13,10 @@ use crate::rendering::gpu_types::{HaloData, Sphere};
 use crate::rendering::paths::{full_terminal_radius, ConnectionPath, TerminalShape};
 use crate::rendering::scene::Scene;
 use crate::rendering::spheres::soma_radius;
-use crate::simulation::model::{ending_site_scale, ENDING_DELAY};
+use crate::simulation::model::{ending_kinetics, ending_site_scale, ENDING_DELAY};
+use patches::{Arrival, Patches};
+
+mod patches;
 
 const FAINTEST_BOUND: f32 = 0.05;
 const PARTICLES: usize = 10;
@@ -48,7 +51,10 @@ impl Release {
 }
 
 #[derive(Default)]
-pub struct Landings(HashMap<Entity, Landing>);
+pub struct Landings {
+    endings: HashMap<Entity, Landing>,
+    patches: Patches,
+}
 
 #[derive(Default)]
 struct Landing {
@@ -57,26 +63,39 @@ struct Landing {
     level: f64,
 }
 
+struct Opened {
+    last: Option<Milliseconds>,
+    new: Vec<Milliseconds>,
+}
+
 impl Landings {
-    fn last_opened(
-        &mut self,
-        synapse: Entity,
-        release: &Release,
-        now: Milliseconds,
-    ) -> Option<Milliseconds> {
-        let landing = self.0.entry(synapse).or_default();
-        let landed = landing
+    fn opened(&mut self, synapse: Entity, release: &Release, now: Milliseconds) -> Opened {
+        let landing = self.endings.entry(synapse).or_default();
+        let mut new: Vec<Milliseconds> = landing
             .pending
             .iter()
             .copied()
             .filter(|opening| !release.pending.contains(opening))
-            .reduce(Milliseconds::max);
-        let unseen = (release.level > landing.level).then_some(now);
-        landing.opened = landed.or(unseen).or(landing.opened);
+            .collect();
+        if new.is_empty() && release.level > landing.level {
+            new.push(now);
+        }
+        landing.opened = new
+            .iter()
+            .copied()
+            .reduce(Milliseconds::max)
+            .or(landing.opened);
         landing.pending.clone_from(&release.pending);
         landing.level = release.level;
-        landing.opened
+        Opened {
+            last: landing.opened,
+            new,
+        }
     }
+}
+
+fn share(particles: usize, strength: f64) -> usize {
+    (particles as f64 * strength.min(1.0)).ceil() as usize
 }
 
 fn release(world: &World, entity: Entity, connection: &Connection) -> Option<Release> {
@@ -110,7 +129,7 @@ fn release(world: &World, entity: Entity, connection: &Connection) -> Option<Rel
         level: state.open.0,
         pending: state.pending.clone(),
         crossing: ending.delay,
-        particles: (PARTICLES as f64 * connection.strength.min(1.0)).ceil() as usize,
+        particles: share(PARTICLES, connection.strength),
     })
 }
 
@@ -231,7 +250,9 @@ fn particles(
 ) -> Particles {
     let display = NeuronDisplay::of(world);
     let mut particles = Particles::default();
-    landings.0.retain(|&synapse, _| world.contains(synapse));
+    landings
+        .endings
+        .retain(|&synapse, _| world.contains(synapse));
     for (&entity, path, end) in paths
         .iter()
         .filter_map(|(entity, path)| Some((entity, path, path.terminal?)))
@@ -239,12 +260,31 @@ fn particles(
         let Ok(connection) = world.get::<&Connection>(entity) else {
             continue;
         };
-        let Some(release) = release(world, entity, &connection) else {
+        let Some(mut release) = release(world, entity, &connection) else {
             continue;
         };
-        let opened = landings.last_opened(entity, &release, now);
+        let site = patches::site(world, entity, &connection);
+        if site.is_some() {
+            release.particles = share(patches::PARTICLES, connection.strength);
+        }
+        let opened = landings.opened(entity, &release, now);
         let crossings = release.crossings(now);
-        if release.bound < FAINTEST_BOUND && crossings.is_empty() {
+        let color = palette.soma(&neuron_type(world, connection.from), 0.0);
+        let particle_radius =
+            PARTICLE_PER_TERMINAL_RADIUS * full_terminal_radius(radii, connection.to);
+        if let Some(site) = site {
+            for &time in &opened.new {
+                landings.patches.land(Arrival {
+                    site,
+                    time,
+                    count: release.particles,
+                    closing: ending_kinetics(world, connection.from).tau,
+                    color,
+                    radius: particle_radius,
+                });
+            }
+        }
+        if (site.is_some() || release.bound < FAINTEST_BOUND) && crossings.is_empty() {
             continue;
         }
         let (Some(&terminal), Ok(target)) =
@@ -253,12 +293,10 @@ fn particles(
             continue;
         };
         let target = target.position;
-        let color = palette.soma(&neuron_type(world, connection.from), 0.0);
         let cleft = Cleft {
             terminal,
             terminal_radius: end.radius,
-            particle_radius: PARTICLE_PER_TERMINAL_RADIUS
-                * full_terminal_radius(radii, connection.to),
+            particle_radius,
             shape: end.shape,
             target,
             target_radius: radii
@@ -269,6 +307,37 @@ fn particles(
                 .try_normalize()
                 .unwrap_or(-end.direction),
         };
+        if let Some(site) = site {
+            let Some(surface) = patches::surface(world, radii, site) else {
+                continue;
+            };
+            let first = landings.patches.next_spot(site);
+            let mut crossings = crossings;
+            crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (ahead, &(opening, through)) in crossings.iter().enumerate() {
+                let puff = puff(&cleft, release.particles, seed(entity, Some(opening)));
+                for (index, particle) in puff.iter().enumerate() {
+                    let spot = first.wrapping_add((ahead * release.particles + index) as u32);
+                    let progress = through / particle.crossing;
+                    let sphere = Sphere {
+                        position: surface.toward(
+                            particle.leaving,
+                            spot,
+                            particle_radius,
+                            progress.min(1.0),
+                        ),
+                        color,
+                        radius: particle_radius,
+                        _padding: Default::default(),
+                    };
+                    match progress < 1.0 {
+                        true => particles.flying.push(sphere),
+                        false => particles.landed.push(sphere),
+                    }
+                }
+            }
+            continue;
+        }
         let (flying, landed) = (particles.flying.len(), particles.landed.len());
         let flights: Vec<(f32, Vec<Particle>)> = crossings
             .iter()
@@ -277,7 +346,7 @@ fn particles(
                 (through, puff)
             })
             .collect();
-        let settled = puff(&cleft, release.particles, seed(entity, opened));
+        let settled = puff(&cleft, release.particles, seed(entity, opened.last));
         for (index, mut resting) in settled.iter().enumerate() {
             let mut bound = release.bound;
             for (through, puff) in &flights {
@@ -305,6 +374,9 @@ fn particles(
             palette.transmitter,
         ));
     }
+    particles
+        .landed
+        .extend(landings.patches.spheres(world, radii, now));
     particles
 }
 
@@ -403,9 +475,9 @@ mod tests {
         axon_ending_on(element, strength, |_, target| target)
     }
 
-    fn axon_ending_on_a_dendrite() -> AxonEnding {
-        axon_ending_on(Element::ExcitatoryNeuron, 1.0, |world, target| {
-            let position = Vec3::new(10.0, 3.0, 0.0);
+    fn axon_ending_on_a_dendrite(element: Element) -> AxonEnding {
+        axon_ending_on(element, 1.0, |world, target| {
+            let position = Vec3::new(10.0, 0.0, 3.0);
             let dendrite = spawn_dendrite_compartment(world, position, NeuronType::Excitatory);
             spawn_cable(world, target, dendrite);
             dendrite
@@ -840,7 +912,8 @@ mod tests {
     #[test]
     fn particles_leave_as_far_from_a_dendrite_as_from_a_soma() {
         let on_soma = nearest_leaving_particle(axon_ending(Element::ExcitatoryNeuron, 1.0));
-        let on_dendrite = nearest_leaving_particle(axon_ending_on_a_dendrite());
+        let on_dendrite =
+            nearest_leaving_particle(axon_ending_on_a_dendrite(Element::ExcitatoryNeuron));
         assert!(on_soma > 0.4 * NODE_RADIUS, "{on_soma}");
         assert!(
             (on_dendrite - on_soma).abs() < 0.1 * on_soma,
@@ -910,5 +983,229 @@ mod tests {
         let steps = crossing.last().unwrap() - crossing.first().unwrap() + 1;
         assert_eq!(steps, crossing.len());
         assert!((DT * steps as f64 - delay).abs() <= DT, "{steps} steps");
+    }
+
+    struct Patch {
+        ending: AxonEnding,
+        firing: Firing,
+        site: Entity,
+    }
+
+    fn inhibited_dendrite() -> Patch {
+        patch_on(axon_ending_on_a_dendrite(Element::InhibitoryNeuron))
+    }
+
+    fn patch_on(mut ending: AxonEnding) -> Patch {
+        let firing = fire(&mut ending.world, ending.source);
+        let site = ending.world.get::<&Connection>(ending.ending).unwrap().to;
+        Patch {
+            ending,
+            firing,
+            site,
+        }
+    }
+
+    impl Patch {
+        fn step(&mut self) -> Particles {
+            self.firing.step(&mut self.ending.world)
+        }
+
+        fn opened(&self) -> bool {
+            let state = self.ending.world.get::<&SynapseState>(self.ending.ending);
+            state.is_ok_and(|state| state.open > Microsiemens::ZERO && state.pending.is_empty())
+        }
+
+        fn settled(&mut self) -> Vec<Sphere> {
+            for _ in 0..2000 {
+                if !self.opened() {
+                    break;
+                }
+                self.step();
+            }
+            for _ in 0..2000 {
+                let particles = self.step();
+                if self.opened() && particles.flying.is_empty() {
+                    return particles.landed;
+                }
+            }
+            panic!("the puff never landed");
+        }
+
+        fn height(&self, particle: &Sphere) -> f32 {
+            let world = &self.ending.world;
+            let centre = world.get::<&Position>(self.site).unwrap().position;
+            let axis =
+                (world.get::<&Position>(self.ending.target).unwrap().position - centre).normalize();
+            let offset = particle.position - centre;
+            let radius = compartment_radii(world)[&self.site];
+            (offset - axis * offset.dot(axis)).length() - radius - particle.radius
+        }
+    }
+
+    fn largest(particles: &[Sphere]) -> f32 {
+        particles
+            .iter()
+            .map(|particle| particle.radius)
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn inhibitory_particles_fly_around_a_dendrite_and_land_on_its_surface() {
+        let mut patch = inhibited_dendrite();
+        let mut flying = 0;
+        for _ in 0..400 {
+            let particles = patch.step();
+            flying += particles.flying.len();
+            for particle in particles.flying.iter() {
+                assert!(patch.height(particle) > -1e-4, "{}", patch.height(particle));
+            }
+            for particle in particles.landed.iter() {
+                assert!(
+                    patch.height(particle).abs() < 1e-4,
+                    "{}",
+                    patch.height(particle)
+                );
+            }
+        }
+        assert!(flying > 0);
+    }
+
+    #[test]
+    fn inhibitory_particles_on_a_dendrite_shrink_from_the_moment_they_land() {
+        let mut patch = inhibited_dendrite();
+        let landed = patch.settled();
+        assert_eq!(landed.len(), patches::PARTICLES);
+        let landing = patch.firing.time;
+        let mut size = largest(&landed);
+        loop {
+            let landed = patch.step().landed;
+            if landed.is_empty() {
+                break;
+            }
+            assert!(largest(&landed) < size);
+            size = largest(&landed);
+        }
+        let lasted = patch.firing.time - landing;
+        assert!(
+            lasted > Milliseconds(20.0) && lasted < Milliseconds(60.0),
+            "{lasted:?}"
+        );
+    }
+
+    #[test]
+    fn a_new_puff_lands_on_a_dendrite_between_the_shrinking_particles_of_the_last() {
+        let mut patch = inhibited_dendrite();
+        let first = patch.settled();
+        patch
+            .firing
+            .frame(&mut patch.ending.world, (Milliseconds(5.0) / DT) as u32);
+        patch
+            .firing
+            .engine
+            .fire(&patch.ending.world, patch.ending.source);
+        let both = patch.settled();
+        assert_eq!(both.len(), 2 * first.len());
+        let mut sizes: Vec<f32> = both.iter().map(|particle| particle.radius).collect();
+        sizes.sort_by(f32::total_cmp);
+        assert!(sizes[first.len() - 1] < 0.7 * sizes[first.len()]);
+        for (index, particle) in both.iter().enumerate() {
+            for other in &both[index + 1..] {
+                assert!(particle.position.distance(other.position) > 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn inhibitory_particles_stay_on_a_dendrite_when_the_axon_is_deleted() {
+        let mut patch = inhibited_dendrite();
+        let landed = patch.settled();
+        patch.ending.world.despawn(patch.ending.ending).unwrap();
+        let after = patch.step().landed;
+        assert_eq!(after.len(), landed.len());
+        assert!(largest(&after) < largest(&landed));
+        let later = patch
+            .firing
+            .frame(&mut patch.ending.world, (Milliseconds(100.0) / DT) as u32);
+        assert!(later.landed.is_empty());
+    }
+
+    #[test]
+    fn inhibitory_particles_leave_with_their_dendrite() {
+        let mut patch = inhibited_dendrite();
+        patch.settled();
+        let cables: Vec<Entity> = patch
+            .ending
+            .world
+            .query::<(Entity, &Connection)>()
+            .iter()
+            .filter(|(_, connection)| connection.from == patch.site || connection.to == patch.site)
+            .map(|(entity, _)| entity)
+            .collect();
+        for entity in cables.into_iter().chain([patch.site]) {
+            patch.ending.world.despawn(entity).unwrap();
+        }
+        assert!(patch.step().landed.is_empty());
+    }
+
+    #[test]
+    fn inhibitory_particles_move_with_their_dendrite() {
+        let mut patch = inhibited_dendrite();
+        let before = patch.settled();
+        let shift = Vec3::new(4.0, 0.0, -2.0);
+        for (_, position) in patch.ending.world.query_mut::<(Entity, &mut Position)>() {
+            position.position += shift;
+        }
+        let after = patch.firing.frame(&mut patch.ending.world, 0).landed;
+        for (before, after) in before.iter().zip(&after) {
+            assert!((after.position - before.position - shift).length() < 1e-3);
+        }
+    }
+
+    fn on_a_cable(world: &World, site: Entity, particle: &Sphere) -> bool {
+        let radii = compartment_radii(world);
+        let centre = world.get::<&Position>(site).unwrap().position;
+        let radius = radii[&site];
+        world
+            .query::<&Connection>()
+            .with::<&Cable>()
+            .iter()
+            .filter_map(|cable| match (cable.from == site, cable.to == site) {
+                (true, _) => Some(cable.to),
+                (_, true) => Some(cable.from),
+                _ => None,
+            })
+            .any(|end| {
+                let segment = world.get::<&Position>(end).unwrap().position - centre;
+                let end_radius = radii.get(&end).copied().unwrap_or(radius);
+                let offset = particle.position - centre;
+                let along = offset.dot(segment) / segment.length_squared();
+                let across = (offset - segment * along).length();
+                let surface = radius + (end_radius - radius) * along;
+                (0.0..=1.0).contains(&along) && (across - surface - particle.radius).abs() < 1e-4
+            })
+    }
+
+    #[test]
+    fn inhibitory_particles_follow_a_bending_dendrite() {
+        let mut ending = axon_ending_on_a_dendrite(Element::InhibitoryNeuron);
+        let site = ending.world.get::<&Connection>(ending.ending).unwrap().to;
+        let position = Vec3::new(10.0, 0.0, 6.0);
+        let tip = spawn_dendrite_compartment(&mut ending.world, position, NeuronType::Excitatory);
+        spawn_cable(&mut ending.world, site, tip);
+        let mut patch = patch_on(ending);
+        patch.settled();
+        for bent in [Vec3::new(12.5, 0.0, 4.5), Vec3::new(7.0, 0.0, 4.0)] {
+            patch
+                .ending
+                .world
+                .get::<&mut Position>(tip)
+                .unwrap()
+                .position = bent;
+            let landed = patch.firing.frame(&mut patch.ending.world, 0).landed;
+            assert_eq!(landed.len(), patches::PARTICLES);
+            for particle in &landed {
+                assert!(on_a_cable(&patch.ending.world, patch.site, particle));
+            }
+        }
     }
 }
