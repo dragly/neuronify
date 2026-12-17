@@ -508,7 +508,7 @@ pub fn reverberation() -> World {
     for (index, &from) in ring.iter().enumerate() {
         sheet.synapse(from, ring[(index + 1) % ring.len()], Nanoamperes(3.0));
     }
-    sheet.spike_detector(&[right], 16.5, middle, 7.5, 4.0);
+    sheet.voltmeter(right, 16.5, middle, 7.5, 4.0);
     sheet.text(
         "The spikes keep circling long after your press, until the adaptive neuron \
          grows too tired to pass them on. Activity that outlasts its input like this \
