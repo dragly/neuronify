@@ -15,7 +15,6 @@ pub use super::v20::{
     VoltageMeasurement, VoltageSeries, Voltmeter, VoltmeterRange,
 };
 
-#[cfg(test)]
 schema!(
     Position,
     LeakyNeuron,

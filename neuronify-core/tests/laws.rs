@@ -17,11 +17,17 @@ const STEPS_PER_CALL: u32 = 20;
 const NANOAMPERES: [f64; 9] = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0];
 const BEFORE_BLOCK: [f64; 6] = [0.0, 0.25, 0.5, 1.0, 2.0, 3.0];
 
-const NEURONS: [(&str, Element, bool); 6] = [
+const NEURONS: [(&str, Element, bool); 8] = [
     ("excitatory neuron", Element::ExcitatoryNeuron, false),
     ("inhibitory neuron", Element::InhibitoryNeuron, false),
     ("adaptive neuron", Element::AdaptiveNeuron, false),
     ("burst neuron", Element::BurstNeuron, false),
+    ("thalamic neuron", Element::ThalamicNeuron, false),
+    (
+        "deprecated burst neuron",
+        Element::DeprecatedBurstNeuron,
+        false,
+    ),
     (
         "compartmental excitatory neuron",
         Element::ExcitatoryNeuron,

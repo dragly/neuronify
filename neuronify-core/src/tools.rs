@@ -56,6 +56,8 @@ impl Tool {
             Tool::Place(Element::InhibitoryNeuron) => "Inhibitory neuron",
             Tool::Place(Element::AdaptiveNeuron) => "Adaptive neuron",
             Tool::Place(Element::BurstNeuron) => "Bursting neuron",
+            Tool::Place(Element::ThalamicNeuron) => "Thalamic neuron",
+            Tool::Place(Element::DeprecatedBurstNeuron) => "Older bursting neuron",
             Tool::Place(Element::Stimulus(stimulus)) => stimulus.about().name,
             Tool::Place(Element::Note) => note::NAME,
             Tool::Meter(meter) => meter.about().name,
@@ -87,6 +89,12 @@ impl Tool {
             Tool::Place(Element::BurstNeuron) => {
                 "Once it fires after a rest, it keeps firing for a short burst."
             }
+            Tool::Place(Element::ThalamicNeuron) => {
+                "Fires a burst when pushed up from rest, and single spikes when held up."
+            }
+            Tool::Place(Element::DeprecatedBurstNeuron) => {
+                "The bursting neuron of earlier versions. It bursts again as soon as a burst fades."
+            }
             Tool::Place(Element::Stimulus(stimulus)) => stimulus.about().description,
             Tool::Meter(meter) => meter.about().description,
             Tool::Place(Element::Note) => note::DESCRIPTION,
@@ -105,6 +113,31 @@ impl Tool {
 
     pub fn edits(self) -> bool {
         self != Tool::View
+    }
+
+    pub fn offered(self, morphology: Morphology) -> bool {
+        match self {
+            Tool::Place(Element::BurstNeuron | Element::ThalamicNeuron) => {
+                morphology == Morphology::Point
+            }
+            Tool::Place(
+                Element::ExcitatoryNeuron
+                | Element::InhibitoryNeuron
+                | Element::AdaptiveNeuron
+                | Element::DeprecatedBurstNeuron
+                | Element::Stimulus(_)
+                | Element::Note,
+            )
+            | Tool::View
+            | Tool::Edit
+            | Tool::Meter(_)
+            | Tool::StaticConnection
+            | Tool::Axon
+            | Tool::MyelinatedAxon
+            | Tool::Dendrite
+            | Tool::Erase
+            | Tool::Stimulate => true,
+        }
     }
 
     pub fn meter(self) -> Option<Meter> {
@@ -222,6 +255,7 @@ impl ToolGroup {
                 Tool::Place(Element::InhibitoryNeuron),
                 Tool::Place(Element::AdaptiveNeuron),
                 Tool::Place(Element::BurstNeuron),
+                Tool::Place(Element::ThalamicNeuron),
             ],
             ToolGroup::Stimuli => &STIMULUS_TOOLS,
             ToolGroup::Connections => &[
@@ -232,6 +266,24 @@ impl ToolGroup {
             ],
             ToolGroup::Meters => &METER_TOOLS,
         }
+    }
+
+    pub fn deprecated(self) -> &'static [Tool] {
+        match self {
+            ToolGroup::Neurons => &[Tool::Place(Element::DeprecatedBurstNeuron)],
+            ToolGroup::Stimuli | ToolGroup::Connections | ToolGroup::Meters => &[],
+        }
+    }
+
+    pub fn offered(self, morphology: Morphology) -> impl Iterator<Item = Tool> {
+        self.tools()
+            .iter()
+            .copied()
+            .filter(move |tool| tool.offered(morphology))
+    }
+
+    pub fn holds(self, tool: Tool) -> bool {
+        self.tools().contains(&tool) || self.deprecated().contains(&tool)
     }
 }
 

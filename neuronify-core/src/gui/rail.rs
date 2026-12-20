@@ -40,6 +40,8 @@ const HIDE_OPACITY: f32 = 0.6;
 const SHOW_SIZE: f32 = 40.0;
 const HEADING_HEIGHT: f32 = 22.0;
 const CHEVRON: f32 = 3.0;
+const FOLD_HEIGHT: f32 = 36.0;
+const DEPRECATED: &str = "Deprecated";
 const ITEM_HEIGHT: f32 = 52.0;
 const ITEM_RADIUS: u8 = 10;
 const ITEM_ICON: f32 = 24.0;
@@ -131,6 +133,7 @@ pub struct Rail {
     hidden: bool,
     folded: bool,
     stroke_open: bool,
+    deprecated: bool,
 }
 
 impl Rail {
@@ -148,15 +151,17 @@ impl Rail {
         self.stroke_open = false;
     }
 
-    fn shown_for(&self, group: ToolGroup, current: Tool) -> Tool {
-        if group.tools().contains(&current) {
+    fn shown_for(&self, group: ToolGroup, current: Tool, morphology: Morphology) -> Tool {
+        let shown = |tool: &Tool| group.holds(*tool) && tool.offered(morphology);
+        if shown(&current) {
             return current;
         }
         self.recent
             .iter()
             .rev()
             .copied()
-            .find(|tool| group.tools().contains(tool))
+            .find(shown)
+            .or_else(|| group.offered(morphology).next())
             .unwrap_or(group.tools()[0])
     }
 
@@ -215,10 +220,11 @@ impl Rail {
         let tool = match slot {
             Slot::Tool(tool) => tool,
             Slot::Group(group) => {
-                let tools = group.tools();
+                let tools: Vec<Tool> = group.offered(editor.morphology).collect();
                 match tools.iter().position(|tool| *tool == editor.tool) {
                     Some(index) => tools[(index + 1) % tools.len()],
-                    None => self.shown_for(group, editor.tool),
+                    None if group.holds(editor.tool) => tools[0],
+                    None => self.shown_for(group, editor.tool, editor.morphology),
                 }
             }
         };
@@ -318,8 +324,12 @@ impl Rail {
                                                 }
                                             }
                                             Slot::Group(group) => {
-                                                let shown = self.shown_for(group, editor.tool);
-                                                let on = group.tools().contains(&editor.tool);
+                                                let shown = self.shown_for(
+                                                    group,
+                                                    editor.tool,
+                                                    editor.morphology,
+                                                );
+                                                let on = group.holds(editor.tool);
                                                 let morphology = editor.morphology;
                                                 let response = item(
                                                     ui,
@@ -468,21 +478,67 @@ impl Rail {
                     heading(ui, chrome, group.label(), ROW_INSET);
                     match group {
                         ToolGroup::Neurons => {
-                            morphology_picker(ui, chrome, theme, &mut editor.morphology, ROW_INSET)
+                            morphology_picker(ui, chrome, theme, editor, ROW_INSET)
                         }
                         ToolGroup::Stimuli => hint(ui, chrome, STIMULUS_HINT, ROW_INSET),
                         ToolGroup::Connections | ToolGroup::Meters => {}
                     }
-                    for &tool in group.tools() {
-                        let on = editor.tool == tool;
-                        if option(ui, chrome, theme, tool, on, editor.morphology).clicked() {
-                            self.choose(editor, tool);
-                        }
+                    let offered: Vec<Tool> = group.offered(editor.morphology).collect();
+                    self.options(ui, chrome, theme, editor, &offered);
+                    let deprecated = group.deprecated();
+                    if deprecated.is_empty() {
+                        return;
+                    }
+                    separator(ui, chrome);
+                    if fold_heading(ui, chrome, DEPRECATED, self.deprecated, ROW_INSET).clicked() {
+                        self.deprecated = !self.deprecated;
+                    }
+                    if self.deprecated {
+                        self.options(ui, chrome, theme, editor, deprecated);
                     }
                 });
             })
             .response
             .rect
+    }
+
+    fn options(
+        &mut self,
+        ui: &mut Ui,
+        chrome: &Chrome,
+        theme: Theme,
+        editor: &mut Editor,
+        tools: &[Tool],
+    ) {
+        for &tool in tools {
+            let on = editor.tool == tool;
+            if option(ui, chrome, theme, tool, on, editor.morphology).clicked() {
+                self.choose(editor, tool);
+            }
+        }
+    }
+
+    fn tiles(
+        &mut self,
+        ui: &mut Ui,
+        chrome: &Chrome,
+        theme: Theme,
+        editor: &mut Editor,
+        tools: &[Tool],
+    ) {
+        for row in tools.chunks(TILES_PER_ROW) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let size = vec2(ui.available_width() / TILES_PER_ROW as f32, TILE_HEIGHT);
+                for &tool in row {
+                    let on = editor.tool == tool;
+                    if tile(ui, chrome, theme, tool, size, on, editor.morphology).clicked() {
+                        self.choose(editor, tool);
+                        editor.selection = None;
+                    }
+                }
+            });
+        }
     }
 
     fn stroke(
@@ -736,12 +792,19 @@ impl Rail {
                         .max_height(room)
                         .min_scrolled_height(room)
                         .show(ui, |ui| {
+                            let morphology = editor.morphology;
                             let groups = [
                                 ToolGroup::Neurons,
                                 ToolGroup::Stimuli,
                                 ToolGroup::Connections,
                             ]
-                            .map(|group| (Some(group), group.label(), group.tools()));
+                            .map(|group| {
+                                (
+                                    Some(group),
+                                    group.label(),
+                                    group.offered(morphology).collect(),
+                                )
+                            });
                             let measuring: Vec<Tool> = ToolGroup::Meters
                                 .tools()
                                 .iter()
@@ -751,47 +814,43 @@ impl Rail {
                             for (group, label, tools) in groups.into_iter().chain([(
                                 None,
                                 "Measure and annotate",
-                                &measuring[..],
+                                measuring,
                             )]) {
                                 heading(ui, chrome, label, 0.0);
                                 match group {
-                                    Some(ToolGroup::Neurons) => morphology_picker(
-                                        ui,
-                                        chrome,
-                                        theme,
-                                        &mut editor.morphology,
-                                        0.0,
-                                    ),
+                                    Some(ToolGroup::Neurons) => {
+                                        morphology_picker(ui, chrome, theme, editor, 0.0)
+                                    }
                                     Some(ToolGroup::Stimuli) => {
                                         hint(ui, chrome, STIMULUS_HINT, 0.0)
                                     }
                                     Some(ToolGroup::Connections | ToolGroup::Meters) | None => {}
                                 }
-                                for row in tools.chunks(TILES_PER_ROW) {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 0.0;
-                                        let size = vec2(
-                                            ui.available_width() / TILES_PER_ROW as f32,
-                                            TILE_HEIGHT,
-                                        );
-                                        for &tool in row {
-                                            if tile(
-                                                ui,
-                                                chrome,
-                                                theme,
-                                                tool,
-                                                size,
-                                                editor.tool == tool,
-                                                editor.morphology,
-                                            )
-                                            .clicked()
-                                            {
-                                                self.choose(editor, tool);
-                                                editor.selection = None;
-                                            }
-                                        }
-                                    });
-                                }
+                                self.tiles(ui, chrome, theme, editor, &tools);
+                            }
+                            let deprecated: Vec<Tool> = [
+                                ToolGroup::Neurons,
+                                ToolGroup::Stimuli,
+                                ToolGroup::Connections,
+                                ToolGroup::Meters,
+                            ]
+                            .iter()
+                            .flat_map(|group| group.deprecated())
+                            .copied()
+                            .collect();
+                            if deprecated.is_empty() {
+                                return;
+                            }
+                            let toggled =
+                                fold_heading(ui, chrome, DEPRECATED, self.deprecated, 0.0)
+                                    .clicked();
+                            self.deprecated ^= toggled;
+                            let opened = toggled && self.deprecated;
+                            if self.deprecated {
+                                self.tiles(ui, chrome, theme, editor, &deprecated);
+                            }
+                            if opened {
+                                ui.scroll_to_cursor(Some(Align::BOTTOM));
                             }
                         });
                     ui.add_space(below);
@@ -802,13 +861,7 @@ impl Rail {
     }
 }
 
-fn morphology_picker(
-    ui: &mut Ui,
-    chrome: &Chrome,
-    theme: Theme,
-    chosen: &mut Morphology,
-    inset: f32,
-) {
+fn morphology_picker(ui: &mut Ui, chrome: &Chrome, theme: Theme, editor: &mut Editor, inset: f32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = CARD_GAP;
         let width = (ui.available_width() - CARD_GAP) / 2.0;
@@ -817,13 +870,47 @@ fn morphology_picker(
         let tallest = names.iter().map(|name| name.size().y).fold(0.0, f32::max);
         let size = vec2(width, CARD_PICTURE.y + tallest + 4.0 * CARD_SPACING);
         for (morphology, name) in Morphology::ALL.into_iter().zip(names) {
-            let on = *chosen == morphology;
+            let on = editor.morphology == morphology;
             if morphology_card(ui, chrome, theme, morphology, name, size, on).clicked() {
-                *chosen = morphology;
+                editor.set_morphology(morphology);
             }
         }
     });
-    hint(ui, chrome, chosen.hint(), inset);
+    hint(ui, chrome, editor.morphology.hint(), inset);
+}
+
+fn fold_heading(ui: &mut Ui, chrome: &Chrome, text: &str, open: bool, inset: f32) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), FOLD_HEIGHT), Sense::click());
+    let painter = ui.painter();
+    let color = if response.hovered() {
+        painter.rect_filled(rect, ROW_RADIUS, chrome.raised);
+        chrome.text
+    } else {
+        chrome.subtext
+    };
+    let label = painter.text(
+        pos2(rect.left() + inset, rect.center().y),
+        Align2::LEFT_CENTER,
+        text.to_uppercase(),
+        FontId::proportional(11.0),
+        color,
+    );
+    let center = pos2(label.right() + 3.0 * CHEVRON, rect.center().y);
+    let (across, along) = match open {
+        true => (vec2(CHEVRON, 0.0), vec2(0.0, CHEVRON / 2.0)),
+        false => (vec2(0.0, CHEVRON), vec2(CHEVRON / 2.0, 0.0)),
+    };
+    painter.add(Shape::line(
+        vec![
+            center - across - along,
+            center + along,
+            center + across - along,
+        ],
+        Stroke::new(1.25_f32, color),
+    ));
+    response.widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, true, open, text));
+    response
 }
 
 fn stimulation_settings(ui: &mut Ui, chrome: &Chrome, editor: &mut Editor) {

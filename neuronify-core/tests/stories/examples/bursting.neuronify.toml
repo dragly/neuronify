@@ -9,4 +9,4 @@ synapse = 1
 voltmeter = 1
 
 [spikes]
-"1 Bursting" = [0, 13]
+"1 Bursting" = [0, 5]

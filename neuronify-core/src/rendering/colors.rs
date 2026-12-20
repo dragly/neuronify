@@ -106,6 +106,10 @@ pub fn burst_gauge_color() -> Vec3 {
     srgb(228, 92, 152)
 }
 
+pub fn calcium_gauge_color() -> Vec3 {
+    srgb(150, 185, 45)
+}
+
 const PLASMA: [(u8, u8, u8); 11] = [
     (13, 8, 135),
     (65, 4, 157),

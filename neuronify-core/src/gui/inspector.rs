@@ -273,8 +273,20 @@ fn kind(world: &World, entity: Entity) -> Option<(Tool, &'static str)> {
         )
         .or_else(|| {
             has(
-                world.get::<&BurstCurrent>(entity).is_ok(),
+                world.get::<&CalciumPlateau>(entity).is_ok(),
                 Element::BurstNeuron,
+            )
+        })
+        .or_else(|| {
+            has(
+                world.get::<&BurstCurrent>(entity).is_ok(),
+                Element::DeprecatedBurstNeuron,
+            )
+        })
+        .or_else(|| {
+            has(
+                world.get::<&LowThresholdCalcium>(entity).is_ok(),
+                Element::ThalamicNeuron,
             )
         })
         .or_else(|| {

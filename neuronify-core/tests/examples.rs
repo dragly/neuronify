@@ -146,6 +146,18 @@ impl Experiment {
         sensors
     }
 
+    fn sensors_from_top(&self) -> Vec<Vec3> {
+        let mut sensors: Vec<Vec3> = self
+            .world
+            .query::<&Position>()
+            .with::<&TouchSensor>()
+            .iter()
+            .map(|position| position.position)
+            .collect();
+        sensors.sort_by(|a, b| b.x.total_cmp(&a.x));
+        sensors
+    }
+
     fn neurons_from_left(&self) -> Vec<Entity> {
         let mut neurons: Vec<(Entity, Vec3)> = self
             .world
@@ -257,9 +269,43 @@ fn one_press_sets_off_a_burst_that_ends_on_its_own() {
     let mut experiment = Experiment::new(write_examples::bursting());
     let sensor = experiment.sensors_from_left()[0];
     experiment.press(sensor);
-    let burst = experiment.spikes_during(Milliseconds(250.0), "Bursting");
-    assert!((10..40).contains(&burst), "{burst} spikes");
+    let burst = experiment.spikes_during(Milliseconds(100.0), "Bursting");
+    assert!((3..8).contains(&burst), "{burst} spikes");
     assert_eq!(experiment.spikes_during(Milliseconds(300.0), "Bursting"), 0);
+}
+
+#[test]
+fn a_bursting_neuron_needs_a_rest_before_it_bursts_in_full_again() {
+    let burst_after = |rest: Milliseconds| {
+        let mut experiment = Experiment::new(write_examples::bursting());
+        let sensor = experiment.sensors_from_left()[0];
+        experiment.press(sensor);
+        experiment.spikes_during(rest, "Bursting");
+        experiment.press(sensor);
+        experiment.spikes_during(Milliseconds(100.0), "Bursting")
+    };
+    let full = burst_after(Milliseconds(600.0));
+    assert!(burst_after(Milliseconds(100.0)) < full);
+    assert!(full >= 3, "{full} spikes");
+}
+
+#[test]
+fn the_same_weak_press_makes_a_resting_thalamic_neuron_burst_and_a_held_one_fire_once() {
+    let mut experiment = Experiment::new(write_examples::thalamic_neuron());
+    let neurons = [experiment.neuron("Resting"), experiment.neuron("Held up")];
+    let sensors = experiment.sensors_from_top();
+    assert_eq!(
+        experiment.spike_counts(Milliseconds(300.0), &neurons),
+        [0, 0]
+    );
+    experiment.press(sensors[0]);
+    let burst = experiment.spike_counts(Milliseconds(100.0), &neurons)[0];
+    assert!(burst >= 3, "{burst} spikes");
+    experiment.press(sensors[1]);
+    assert_eq!(
+        experiment.spike_counts(Milliseconds(100.0), &neurons),
+        [0, 1]
+    );
 }
 
 #[test]

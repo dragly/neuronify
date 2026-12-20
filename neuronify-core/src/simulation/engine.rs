@@ -6,8 +6,8 @@ use neuronify_engine::units::{
 };
 use neuronify_engine::{
     Adaptation, Alternating, BuildError, Burst, ConductanceSynapse as Conductance,
-    CurrentSynapse as Current, Membrane, Morphology, Network, NodeMembrane, Rhythm, Site, Spiking,
-    Target, Tree,
+    CurrentSynapse as Current, LowThresholdCalcium as Calcium, Membrane, Morphology, Network,
+    NodeMembrane, Plateau, Rhythm, Site, Spiking, Target, Tree,
 };
 
 use super::model::*;
@@ -132,6 +132,8 @@ pub struct Engine {
     currents: Vec<Entity>,
     adaptations: Vec<Entity>,
     bursts: Vec<Entity>,
+    plateaus: Vec<Entity>,
+    calcium: Vec<Entity>,
     clamps: HashMap<Site, Nanoamperes>,
     cable_conductances: HashMap<Entity, f64>,
     probes: Vec<WireProbe>,
@@ -355,6 +357,21 @@ impl Fingerprint {
             hash.float(burst.peak);
             hash.float(burst.drain);
         });
+        hash.components(world, |hash, plateau: &CalciumPlateau| {
+            hash.float(plateau.peak);
+            hash.float(plateau.decay);
+            hash.float(plateau.recovery);
+            hash.float(plateau.potassium);
+            hash.float(plateau.potassium_decay);
+            hash.float(plateau.potassium_reversal);
+        });
+        hash.components(world, |hash, calcium: &LowThresholdCalcium| {
+            hash.float(calcium.conductance);
+            hash.float(calcium.reversal);
+            hash.float(calcium.threshold);
+            hash.float(calcium.inactivation);
+            hash.float(calcium.recovery);
+        });
         hash.components(world, |hash, neuron_type: &NeuronType| {
             hash.add(*neuron_type as u64)
         });
@@ -410,6 +427,8 @@ impl Engine {
             currents: Vec::new(),
             adaptations: Vec::new(),
             bursts: Vec::new(),
+            plateaus: Vec::new(),
+            calcium: Vec::new(),
             clamps: HashMap::new(),
             cable_conductances: HashMap::new(),
             probes: Vec::new(),
@@ -589,6 +608,8 @@ impl Engine {
         self.currents.clear();
         self.adaptations.clear();
         self.bursts.clear();
+        self.plateaus.clear();
+        self.calcium.clear();
         self.clamps.clear();
         self.cable_conductances.clear();
         self.probes.clear();
@@ -1087,6 +1108,38 @@ impl Engine {
                 }
                 self.bursts.push(entity);
             }
+            if let Ok(plateau) = world.get::<&CalciumPlateau>(entity) {
+                let index = self.network.add_plateau(Plateau {
+                    site: place.site(),
+                    peak: plateau.peak,
+                    decay: plateau.decay,
+                    recovery: plateau.recovery,
+                    current: plateau.current,
+                    available: plateau.available,
+                    potassium: plateau.potassium,
+                    potassium_decay: plateau.potassium_decay,
+                    potassium_reversal: plateau.potassium_reversal,
+                    potassium_open: plateau.potassium_open,
+                });
+                self.network
+                    .connect(source, Target::Plateau(index), Milliseconds::ZERO);
+                for &time in &pending.burst {
+                    self.network.schedule(time, Target::Plateau(index));
+                }
+                self.plateaus.push(entity);
+            }
+            if let Ok(calcium) = world.get::<&LowThresholdCalcium>(entity) {
+                self.network.add_calcium(Calcium {
+                    site: place.site(),
+                    conductance: calcium.conductance,
+                    reversal: calcium.reversal,
+                    threshold: calcium.threshold,
+                    inactivation: calcium.inactivation,
+                    recovery: calcium.recovery,
+                    available: calcium.available,
+                });
+                self.calcium.push(entity);
+            }
             if let Some(soma) = place.soma.and_then(Firing::rule) {
                 let tree = place.tree;
                 for &time in &pending.fire {
@@ -1305,6 +1358,19 @@ impl Engine {
                 burst.boost = self.network.bursts[index].boost;
             }
         }
+        for (index, &entity) in self.plateaus.iter().enumerate() {
+            if let Ok(mut plateau) = world.get::<&mut CalciumPlateau>(entity) {
+                let running = &self.network.plateaus[index];
+                plateau.current = running.current;
+                plateau.available = running.available;
+                plateau.potassium_open = running.potassium_open;
+            }
+        }
+        for (index, &entity) in self.calcium.iter().enumerate() {
+            if let Ok(mut calcium) = world.get::<&mut LowThresholdCalcium>(entity) {
+                calcium.available = self.network.calcium[index].available;
+            }
+        }
     }
 
     fn store_pending_events(&self, world: &mut World) {
@@ -1329,6 +1395,11 @@ impl Engine {
                 }
                 Target::Burst(index) => {
                     if let Some(&entity) = self.bursts.get(index) {
+                        pending.entry(entity).or_default().burst.push(time);
+                    }
+                }
+                Target::Plateau(index) => {
+                    if let Some(&entity) = self.plateaus.get(index) {
                         pending.entry(entity).or_default().burst.push(time);
                     }
                 }
@@ -2296,17 +2367,25 @@ mod tests {
         fired: Option<Entity>,
         pending: impl Fn(Target) -> bool,
     ) {
+        continues_unbroken_when_saved_once(world, fired, |run| {
+            run.engine
+                .network
+                .pending_all()
+                .into_iter()
+                .any(|(target, _)| pending(target))
+        });
+    }
+
+    fn continues_unbroken_when_saved_once(
+        world: World,
+        fired: Option<Entity>,
+        ready: impl Fn(&Run) -> bool,
+    ) {
         let mut unbroken = Run::new(world);
         if let Some(entity) = fired {
             unbroken.fire(entity);
         }
-        while !unbroken
-            .engine
-            .network
-            .pending_all()
-            .into_iter()
-            .any(|(target, _)| pending(target))
-        {
+        while !ready(&unbroken) {
             unbroken.step();
             assert!(unbroken.now() < Milliseconds(500.0));
         }
@@ -2353,7 +2432,33 @@ mod tests {
     #[test]
     fn saving_right_after_a_spike_keeps_its_burst() {
         continues_unbroken_when_saved_while_pending(driven(Element::BurstNeuron), None, |target| {
+            matches!(target, Target::Plateau(_))
+        });
+    }
+
+    #[test]
+    fn saving_right_after_a_spike_keeps_the_burst_of_an_older_bursting_neuron() {
+        let mut world = driven(Element::ExcitatoryNeuron);
+        let neuron = world
+            .query::<(Entity, &LeakyNeuron)>()
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        world.insert_one(neuron, BurstCurrent::default()).unwrap();
+        continues_unbroken_when_saved_while_pending(world, None, |target| {
             matches!(target, Target::Burst(_))
+        });
+    }
+
+    #[test]
+    fn saving_during_the_burst_of_a_thalamic_neuron_keeps_its_calcium() {
+        continues_unbroken_when_saved_once(driven(Element::ThalamicNeuron), None, |run| {
+            run.engine
+                .network
+                .calcium
+                .first()
+                .is_some_and(|calcium| calcium.available < 0.5)
         });
     }
 

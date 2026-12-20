@@ -82,6 +82,7 @@ mod v19;
 mod v2;
 mod v20;
 mod v21;
+mod v22;
 mod v3;
 mod v4;
 mod v5;
@@ -91,7 +92,7 @@ mod v8;
 mod v9;
 
 /// The world version that `save` writes.
-pub const WORLD_VERSION: u32 = 21;
+pub const WORLD_VERSION: u32 = 22;
 
 pub const CONTAINER_VERSION: u32 = 19;
 
@@ -130,6 +131,7 @@ const UPGRADES: [Upgrade; WORLD_VERSION as usize - 1] = [
     v19::upgrade_from_v18,
     v20::upgrade_from_v19,
     v21::upgrade_from_v20,
+    v22::upgrade_from_v21,
 ];
 
 pub struct SavedWorld {
@@ -509,6 +511,11 @@ fn read_world(version: u32, body: &[u8]) -> Result<SavedWorld, LoadError> {
         21 => {
             let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
             let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
+            (v21::deserialize(body)?, time, speed)
+        }
+        22 => {
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (current::deserialize(body)?, time, speed)
         }
         0 => return Err(Damage::WorldVersionZero.into()),
@@ -614,6 +621,25 @@ mod tests {
     const FIXTURE_LINGERING: LingeringConductance = LingeringConductance {
         excitatory: Microsiemens(0.0),
         inhibitory: Microsiemens(0.03),
+    };
+    const FIXTURE_PLATEAU: CalciumPlateau = CalciumPlateau {
+        peak: Nanoamperes(2.5),
+        decay: Milliseconds(18.0),
+        recovery: Milliseconds(140.0),
+        current: Nanoamperes(1.25),
+        available: 0.25,
+        potassium: Microsiemens(0.004),
+        potassium_decay: Milliseconds(120.0),
+        potassium_reversal: Millivolts(-85.0),
+        potassium_open: Microsiemens(0.006),
+    };
+    const FIXTURE_CALCIUM: LowThresholdCalcium = LowThresholdCalcium {
+        conductance: Microsiemens(0.006),
+        reversal: Millivolts(110.0),
+        threshold: Millivolts(-63.0),
+        inactivation: Milliseconds(25.0),
+        recovery: Milliseconds(90.0),
+        available: 0.5,
     };
     const FIXTURE_SOMA: CompartmentSoma = CompartmentSoma {
         threshold: Millivolts(-25.0),
@@ -1410,7 +1436,10 @@ mod tests {
     #[test]
     fn loads_version_21() {
         let saved = load(include_bytes!("serialization/fixtures/v21.neuronify")).unwrap();
-        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        assert_eq!(
+            composition(&saved.world),
+            composition(&fixture_world_of_version_21())
+        );
         let lingering: Vec<LingeringConductance> = saved
             .world
             .query::<&LingeringConductance>()
@@ -1418,6 +1447,27 @@ mod tests {
             .copied()
             .collect();
         assert_eq!(lingering, [FIXTURE_LINGERING]);
+        assert_eq!(saved.time, FIXTURE_TIME);
+    }
+
+    #[test]
+    fn loads_version_22() {
+        let saved = load(include_bytes!("serialization/fixtures/v22.neuronify")).unwrap();
+        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        let plateaus: Vec<CalciumPlateau> = saved
+            .world
+            .query::<&CalciumPlateau>()
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(plateaus, [FIXTURE_PLATEAU]);
+        let calcium: Vec<LowThresholdCalcium> = saved
+            .world
+            .query::<&LowThresholdCalcium>()
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(calcium, [FIXTURE_CALCIUM]);
         assert_eq!(saved.time, FIXTURE_TIME);
     }
 
@@ -1693,7 +1743,7 @@ mod tests {
         let body = world_of(&parts).unwrap().bytes;
         let (_, body) = split_f64(body).unwrap();
         let (_, body) = split_f64(body).unwrap();
-        v21::deserialize(body).unwrap()
+        v22::deserialize(body).unwrap()
     }
 
     #[test]
@@ -1809,6 +1859,26 @@ mod tests {
     }
 
     fn fixture_world() -> World {
+        let mut world = fixture_world_of_version_21();
+        let neuron = |world: &mut World, x: f32| {
+            world.spawn((
+                Position {
+                    position: glam::Vec3::new(x, 0.0, 6.0),
+                },
+                LeakyNeuron::default(),
+                NodeState::at(Millivolts(-70.0)),
+                LeakCurrent::default(),
+                NeuronType::Excitatory,
+            ))
+        };
+        let plateau = neuron(&mut world, -4.0);
+        world.insert_one(plateau, FIXTURE_PLATEAU).unwrap();
+        let calcium = neuron(&mut world, 4.0);
+        world.insert_one(calcium, FIXTURE_CALCIUM).unwrap();
+        world
+    }
+
+    fn fixture_world_of_version_21() -> World {
         let mut world = fixture_world_of_version_20();
         let soma = world
             .query::<Entity>()

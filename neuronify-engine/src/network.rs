@@ -21,6 +21,7 @@ pub enum Target {
     Current(usize),
     Adaptation(usize),
     Burst(usize),
+    Plateau(usize),
     Fire { tree: usize, soma: usize },
 }
 
@@ -98,6 +99,56 @@ pub struct Burst {
     pub boost: Nanoamperes,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plateau {
+    pub site: Site,
+    pub peak: Nanoamperes,
+    pub decay: Milliseconds,
+    pub recovery: Milliseconds,
+    pub current: Nanoamperes,
+    pub available: f64,
+    pub potassium: Microsiemens,
+    pub potassium_decay: Milliseconds,
+    pub potassium_reversal: Millivolts,
+    pub potassium_open: Microsiemens,
+}
+
+impl Plateau {
+    const SPENT: f64 = 0.05;
+
+    fn trigger(&mut self) {
+        if self.available > 0.0 && self.current < self.peak * Self::SPENT {
+            self.current = self.peak * self.available;
+            self.available = 0.0;
+        }
+        self.potassium_open += self.potassium;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LowThresholdCalcium {
+    pub site: Site,
+    pub conductance: Microsiemens,
+    pub reversal: Millivolts,
+    pub threshold: Millivolts,
+    pub inactivation: Milliseconds,
+    pub recovery: Milliseconds,
+    pub available: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PlateauDecay {
+    current: f64,
+    recovery: f64,
+    potassium: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct CalciumDecay {
+    inactivation: f64,
+    recovery: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Rhythm {
     Regular { interval: Milliseconds },
@@ -173,6 +224,8 @@ pub struct Network {
     pub alternating: Vec<Alternating>,
     pub adaptations: Vec<Adaptation>,
     pub bursts: Vec<Burst>,
+    pub plateaus: Vec<Plateau>,
+    pub calcium: Vec<LowThresholdCalcium>,
     pub generators: Vec<Generator>,
     decays: Decays,
     queue: BinaryHeap<Pending>,
@@ -188,6 +241,8 @@ struct Decays {
     conductances: Vec<f64>,
     currents: Vec<f64>,
     adaptations: Vec<f64>,
+    plateaus: Vec<PlateauDecay>,
+    calcium: Vec<CalciumDecay>,
 }
 
 impl Network {
@@ -203,6 +258,8 @@ impl Network {
             alternating: Vec::new(),
             adaptations: Vec::new(),
             bursts: Vec::new(),
+            plateaus: Vec::new(),
+            calcium: Vec::new(),
             generators: Vec::new(),
             decays: Decays::default(),
             queue: BinaryHeap::new(),
@@ -226,6 +283,8 @@ impl Network {
             alternating,
             adaptations,
             bursts,
+            plateaus,
+            calcium,
             generators,
             decays,
             queue,
@@ -243,6 +302,8 @@ impl Network {
         alternating.clear();
         adaptations.clear();
         bursts.clear();
+        plateaus.clear();
+        calcium.clear();
         generators.clear();
         *decays = Decays::default();
         queue.clear();
@@ -383,6 +444,27 @@ impl Network {
         self.bursts.len() - 1
     }
 
+    pub fn add_plateau(&mut self, plateau: Plateau) -> usize {
+        let dt = self.tables.dt();
+        self.decays.plateaus.push(PlateauDecay {
+            current: (-dt / plateau.decay).exp(),
+            recovery: (-dt / plateau.recovery).exp(),
+            potassium: (-dt / plateau.potassium_decay).exp(),
+        });
+        self.plateaus.push(plateau);
+        self.plateaus.len() - 1
+    }
+
+    pub fn add_calcium(&mut self, calcium: LowThresholdCalcium) -> usize {
+        let dt = self.tables.dt();
+        self.decays.calcium.push(CalciumDecay {
+            inactivation: (-dt / calcium.inactivation).exp(),
+            recovery: (-dt / calcium.recovery).exp(),
+        });
+        self.calcium.push(calcium);
+        self.calcium.len() - 1
+    }
+
     pub fn add_generator(&mut self, source: usize, rhythm: Rhythm, since: Milliseconds) -> usize {
         self.generators.push(Generator {
             source,
@@ -468,6 +550,7 @@ impl Network {
                     burst.boost = burst.peak;
                 }
             }
+            Target::Plateau(index) => self.plateaus[index].trigger(),
             Target::Fire { tree, soma } => self.trees[tree].fire(soma),
         }
     }
@@ -490,6 +573,11 @@ impl Network {
         }
         for burst in &mut self.bursts {
             burst.boost = (burst.boost - burst.drain * dt).max(Nanoamperes::ZERO);
+        }
+        for (plateau, decay) in self.plateaus.iter_mut().zip(&self.decays.plateaus) {
+            plateau.current *= decay.current;
+            plateau.available = 1.0 + (plateau.available - 1.0) * decay.recovery;
+            plateau.potassium_open *= decay.potassium;
         }
     }
 
@@ -589,6 +677,24 @@ impl Network {
                 tree.add(burst.site.point, Microsiemens::ZERO, burst.boost);
             }
         }
+        for plateau in &self.plateaus {
+            let tree = &mut self.trees[plateau.site.tree];
+            tree.add(
+                plateau.site.point,
+                plateau.potassium_open,
+                plateau.potassium_open * plateau.potassium_reversal + plateau.current,
+            );
+        }
+        for (calcium, decay) in self.calcium.iter_mut().zip(&self.decays.calcium) {
+            let tree = &mut self.trees[calcium.site.tree];
+            if tree.voltage(calcium.site.point) > calcium.threshold {
+                calcium.available *= decay.inactivation;
+                let open = calcium.conductance * calcium.available;
+                tree.add(calcium.site.point, open, open * calcium.reversal);
+            } else {
+                calcium.available = 1.0 + (calcium.available - 1.0) * decay.recovery;
+            }
+        }
         for index in 0..self.trees.len() {
             self.trees[index].finish(&self.tables);
             let crossings: Vec<_> = self.trees[index].crossings().collect();
@@ -617,6 +723,10 @@ mod tests {
     const CELSIUS: Celsius = Celsius(16.3);
 
     fn point_neuron(network: &mut Network) -> (Site, usize) {
+        point_neuron_resetting_to(network, Millivolts(-80.0))
+    }
+
+    fn point_neuron_resetting_to(network: &mut Network, reset: Millivolts) -> (Site, usize) {
         let mut morphology = Morphology::default();
         morphology.node(NodeMembrane::Lumped {
             capacitance: Nanofarads(0.2),
@@ -629,7 +739,7 @@ mod tests {
             0,
             Spiking {
                 threshold: Millivolts(-55.0),
-                reset: Millivolts(-80.0),
+                reset,
                 refractory: Milliseconds(2.0),
                 bounds: Some((Millivolts(-90.0), Millivolts(60.0))),
             },
@@ -668,6 +778,73 @@ mod tests {
                 .copied()
                 .fold(Milliseconds::INFINITY, Milliseconds::min);
         assert!(spread < 2.0 * DT, "{intervals:?}");
+    }
+
+    fn spikes_of(neuron: usize, events: &[Event]) -> usize {
+        events.iter().filter(|event| event.source == neuron).count()
+    }
+
+    #[test]
+    fn a_plateau_fires_a_short_burst_and_needs_a_rest_before_the_next() {
+        let mut network = Network::new(DT, CELSIUS);
+        let (site, neuron) = point_neuron(&mut network);
+        let plateau = network.add_plateau(Plateau {
+            site,
+            peak: Nanoamperes(3.0),
+            decay: Milliseconds(20.0),
+            recovery: Milliseconds(150.0),
+            current: Nanoamperes::ZERO,
+            available: 1.0,
+            potassium: Microsiemens(0.003),
+            potassium_decay: Milliseconds(150.0),
+            potassium_reversal: Millivolts(-90.0),
+            potassium_open: Microsiemens::ZERO,
+        });
+        network.connect(neuron, Target::Plateau(plateau), Milliseconds::ZERO);
+        let burst = |network: &mut Network| {
+            let fire = Target::Fire {
+                tree: site.tree,
+                soma: 0,
+            };
+            network.schedule(network.time(), fire);
+            spikes_of(neuron, &run(network, 100.0))
+        };
+        let first = burst(&mut network);
+        let soon_after = burst(&mut network);
+        run(&mut network, 500.0);
+        let rested = burst(&mut network);
+        assert!((3..8).contains(&first), "{first} spikes");
+        assert!(soon_after < first, "{soon_after} spikes after {first}");
+        assert_eq!(rested, first);
+    }
+
+    #[test]
+    fn low_threshold_calcium_fires_a_burst_on_release_from_inhibition() {
+        let rebound = |calcium: bool| {
+            let mut network = Network::new(DT, CELSIUS);
+            let (site, neuron) = point_neuron_resetting_to(&mut network, Millivolts(-60.0));
+            if calcium {
+                network.add_calcium(LowThresholdCalcium {
+                    site,
+                    conductance: Microsiemens(0.005),
+                    reversal: Millivolts(120.0),
+                    threshold: Millivolts(-65.0),
+                    inactivation: Milliseconds(20.0),
+                    recovery: Milliseconds(100.0),
+                    available: 1.0,
+                });
+            }
+            let hold = |network: &mut Network, current: f64, duration: f64| {
+                let tree = network.tree_mut(site.tree);
+                tree.inject(site.point, Nanoamperes(current));
+                spikes_of(neuron, &run(network, duration))
+            };
+            hold(&mut network, 0.12, 200.0);
+            hold(&mut network, -0.3, 200.0);
+            hold(&mut network, 0.12, 100.0)
+        };
+        assert!(rebound(true) >= 3, "{} spikes", rebound(true));
+        assert_eq!(rebound(false), 0);
     }
 
     #[test]

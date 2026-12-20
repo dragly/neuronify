@@ -189,6 +189,8 @@ mod tests {
             Element::InhibitoryNeuron,
             Element::AdaptiveNeuron,
             Element::BurstNeuron,
+            Element::ThalamicNeuron,
+            Element::DeprecatedBurstNeuron,
             Element::Stimulus(Stimulus::CurrentSource),
             Element::Stimulus(Stimulus::TouchSensor),
             Element::Stimulus(Stimulus::RegularSpikeGenerator),

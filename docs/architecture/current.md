@@ -97,7 +97,22 @@ Most of these defaults can be changed in the inspector:
   A receptive field is Poisson, at a rate set by how well the moving picture
   wired to it matches the field, and one picture can feed several fields.
 - Adaptation: 0.01 µS towards rest per spike, decaying with 150 ms.
-- Burst: a 1.2 nA boost after a spike, draining linearly.
+- Bursting neuron (`CalciumPlateau`): a spike starts a 3 nA plateau current that decays with 20 ms
+  and is available again only gradually, recovering with 150 ms,
+  and each spike opens a 0.003 µS potassium conductance towards −90 mV that decays with 150 ms.
+  A press fires about 5 spikes in 20 ms, and a steady current fires bursts with pauses between them.
+  Its ring shows how much of the plateau is available.
+- Thalamic neuron (`LowThresholdCalcium`): the T-type calcium current of the
+  integrate-and-fire-or-burst model (Smith, Cox, Sherman and Rinzel, 2000),
+  0.005 µS towards 120 mV while the voltage is above −65 mV,
+  inactivating with 20 ms there and recovering with 100 ms below it.
+  It resets to −60 mV, so the current keeps it firing for a burst of about 6 spikes.
+  Held above −65 mV, it fires one spike at a time.
+  Its ring shows how much of the current is not inactivated.
+- Older bursting neurons (`BurstCurrent`, Neuronify 1's): a 1.2 nA boost after a spike,
+  draining linearly. Files from before version 22 and Neuronify 1 files have them,
+  and the Neurons menu places them from a folded Deprecated section at its end.
+  Their ring fills as the boost drains, since they burst again once it is gone.
 - Touch: a press fires what is under it once (`fire_nearby`).
   Holding injects 0.3 nA into a point neuron's soma, or 0.25 ms pulses
   into a compartment or a compartment soma
@@ -119,6 +134,12 @@ and the aim is still to make the models more realistic:
 - Static connections and touch sensors: inject a current or fire directly,
   as in Neuronify 1, rather than opening a conductance.
 - Touch pulses on a compartment: timed by an integrate-and-fire formula.
+- Bursting neuron: its plateau is a current that ignores the voltage,
+  and the calcium behind it and the potassium conductance are two separate exponentials.
+- Thalamic neuron: the T current switches on and off at a sharp −65 mV instead of a smooth curve,
+  and the shallow −60 mV reset it needs makes it fire fast under a steady current.
+- Both burst models are tuned for point neurons; on a compartment soma they fire only 1 to 3 spikes,
+  so the Neurons menu leaves them out while it places compartmental neurons.
 - Drawing: cables look thicker than they are unless true proportions are on.
 
 ## How the dynamics are integrated
@@ -154,11 +175,11 @@ and runs a number of 0.025 ms steps, each like this:
 
 ```mermaid
 flowchart TB
-  decay["decay synapses,<br/>adaptation and burst"] --> deliver["deliver due events"]
+  decay["decay synapses,<br/>adaptation and bursts"] --> deliver["deliver due events"]
   deliver --> generators["generators fire"]
   subgraph tree ["on each tree"]
     direction TB
-    gates["advance gates,<br/>clamp spiking somas"] --> inputs["add synapses, sources<br/>and touch"]
+    gates["advance gates,<br/>clamp spiking somas"] --> inputs["add synapses, sources,<br/>calcium and touch"]
     inputs --> solve["solve for the<br/>new voltages"]
     solve --> crossings["threshold crossings<br/>become spikes"]
   end
@@ -358,7 +379,7 @@ Older versions read into their own copies of the components,
 or another version's copy where the fields are the same,
 and their upgrades spell out the values they fill in instead of calling app code,
 so a change elsewhere cannot change how an old file loads.
-The upgrades end in the newest version's copies in `serialization/v21.rs`,
+The upgrades end in the newest version's copies in `serialization/v22.rs`,
 which `current::from_copies` turns into the app's components, with one arm for each.
 A test saves every component and reads it back through those copies,
 so it fails when an app component stops saving in the newest format:
@@ -385,6 +406,7 @@ so it fails when an app component stops saving in the newest format:
 | 19 | Splits each visual input into a picture (`VisualInput`) and a receptive field (`ReceptiveFieldCell`) wired to it, and adds `ConnectionDirection`, which connections a selected neuron's rings show. |
 | 20 | Adds `Script`, the times at which an element gets pressed. |
 | 21 | Adds `LingeringConductance`, the conductance a removed axon ending left open. |
+| 22 | Adds `CalciumPlateau` and `LowThresholdCalcium`, the currents of the bursting and thalamic neurons. Older files keep `BurstCurrent`. |
 
 ## How the camera works
 
@@ -515,7 +537,7 @@ The main components:
 
 | Entity | Components |
 | --- | --- |
-| Neuron | `LeakyNeuron`, `NodeState`, `LeakCurrent`, `NeuronType`, `Label`, maybe `AdaptationCurrent` or `BurstCurrent`, `CompartmentSoma` if compartmental, and `LingeringConductance` while a removed axon ending's conductance closes |
+| Neuron | `LeakyNeuron`, `NodeState`, `LeakCurrent`, `NeuronType`, `Label`, maybe `AdaptationCurrent`, `CalciumPlateau`, `LowThresholdCalcium` or (in older files) `BurstCurrent`, `CompartmentSoma` if compartmental, and `LingeringConductance` while a removed axon ending's conductance closes |
 | Compartment | `Compartment`, `NodeState`, `NeuronType`, `SpatialDynamics`, maybe `Dendrite` and `LingeringConductance` |
 | Cable | `Cable`, `Membrane`, maybe `Myelin`, and `CableState` once it has run |
 | Axon ending | `ConductanceSynapse`, `SynapseState` |

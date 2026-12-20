@@ -1,5 +1,5 @@
-//! Gauges for how strongly the adaptation and burst currents act on a neuron right now:
-//! a ring around the soma that fills, in its own colour for each of the two.
+//! Gauges for how strongly adaptation acts on a neuron right now, and how ready it is to burst:
+//! a ring around the soma that fills, in its own colour for each current.
 //! They face the camera and cast no shadows.
 
 use glam::{Quat, Vec3};
@@ -123,8 +123,16 @@ fn adaptation_level(adaptation: &AdaptationCurrent) -> f32 {
     (1.0 - (-adaptation.conductance / scale).exp()) as f32
 }
 
-fn burst_level(burst: &BurstCurrent) -> f32 {
-    (burst.boost / burst.peak.max(Nanoamperes(f64::MIN_POSITIVE))).clamp(0.0, 1.0) as f32
+fn burst_readiness(burst: &BurstCurrent) -> f32 {
+    1.0 - (burst.boost / burst.peak.max(Nanoamperes(f64::MIN_POSITIVE))).clamp(0.0, 1.0) as f32
+}
+
+fn plateau_readiness(plateau: &CalciumPlateau) -> f32 {
+    plateau.available.clamp(0.0, 1.0) as f32
+}
+
+fn calcium_readiness(calcium: &LowThresholdCalcium) -> f32 {
+    calcium.available.clamp(0.0, 1.0) as f32
 }
 
 fn levels(world: &hecs::World, neuron: Entity) -> Vec<(f32, Vec3)> {
@@ -135,8 +143,21 @@ fn levels(world: &hecs::World, neuron: Entity) -> Vec<(f32, Vec3)> {
     let burst = world
         .get::<&BurstCurrent>(neuron)
         .ok()
-        .map(|burst| (burst_level(&burst), burst_gauge_color()));
-    adaptation.into_iter().chain(burst).collect()
+        .map(|burst| (burst_readiness(&burst), burst_gauge_color()));
+    let plateau = world
+        .get::<&CalciumPlateau>(neuron)
+        .ok()
+        .map(|plateau| (plateau_readiness(&plateau), burst_gauge_color()));
+    let calcium = world
+        .get::<&LowThresholdCalcium>(neuron)
+        .ok()
+        .map(|calcium| (calcium_readiness(&calcium), calcium_gauge_color()));
+    adaptation
+        .into_iter()
+        .chain(burst)
+        .chain(plateau)
+        .chain(calcium)
+        .collect()
 }
 
 fn ring_radius(index: usize) -> f32 {
@@ -226,12 +247,7 @@ mod tests {
         };
         world.insert_one(adaptive, adaptation).unwrap();
         let bursting = neuron(&mut world);
-        let burst = BurstCurrent::default();
-        let running = BurstCurrent {
-            boost: burst.peak,
-            ..burst
-        };
-        world.insert_one(bursting, running).unwrap();
+        world.insert_one(bursting, BurstCurrent::default()).unwrap();
 
         let gauges = collect_gauges(
             &world,
@@ -250,43 +266,83 @@ mod tests {
     }
 
     #[test]
-    fn gauges_fill_with_the_current() {
+    fn the_adaptation_gauge_fills_with_the_current() {
         let mut adaptation = AdaptationCurrent::default();
         assert_eq!(adaptation_level(&adaptation), 0.0);
         adaptation.conductance = 4.0 * adaptation.adaptation;
         assert!(adaptation_level(&adaptation) > 0.8);
-
-        let mut burst = BurstCurrent::default();
-        assert_eq!(burst_level(&burst), 0.0);
-        burst.boost = burst.peak;
-        assert_eq!(burst_level(&burst), 1.0);
     }
 
     #[test]
-    fn gauges_fill_while_a_driven_neuron_runs() {
-        use crate::elements::{spawn_connection, Element};
-        use crate::simulation::{step_simulation, Engine};
+    fn burst_gauges_show_how_ready_a_burst_is() {
+        let mut burst = BurstCurrent::default();
+        assert_eq!(burst_readiness(&burst), 1.0);
+        burst.boost = burst.peak;
+        assert_eq!(burst_readiness(&burst), 0.0);
+
+        let mut plateau = CalciumPlateau::default();
+        assert_eq!(plateau_readiness(&plateau), 1.0);
+        plateau.available = 0.25;
+        assert_eq!(plateau_readiness(&plateau), 0.25);
+
+        let mut calcium = LowThresholdCalcium::default();
+        assert_eq!(calcium_readiness(&calcium), 1.0);
+        calcium.available = 0.0;
+        assert_eq!(calcium_readiness(&calcium), 0.0);
+    }
+
+    fn driven(element: crate::elements::Element) -> (hecs::World, Entity) {
+        use crate::elements::spawn_connection;
         use crate::stimuli::Stimulus;
-        use crate::Milliseconds;
 
         let mut world = hecs::World::new();
-        let adaptive = Element::AdaptiveNeuron.spawn(&mut world, Vec3::ZERO);
-        let bursting = Element::BurstNeuron.spawn(&mut world, Vec3::X * 10.0);
-        for neuron in [adaptive, bursting] {
-            let source = Stimulus::CurrentSource.spawn(&mut world, Vec3::Z * -5.0);
-            spawn_connection(&mut world, source, neuron);
-        }
+        let neuron = element.spawn(&mut world, Vec3::ZERO);
+        let source = Stimulus::CurrentSource.spawn(&mut world, Vec3::Z * -5.0);
+        spawn_connection(&mut world, source, neuron);
+        (world, neuron)
+    }
+
+    fn lowest_and_highest_level(element: crate::elements::Element) -> (f32, f32) {
+        use crate::simulation::{step_simulation, Engine};
+        use crate::Milliseconds;
+
+        let (mut world, neuron) = driven(element);
         let mut engine = Engine::default();
         let mut time = Milliseconds::ZERO;
-        let (mut adaptation, mut burst) = (0.0f32, 0.0f32);
+        let (mut lowest, mut highest) = (f32::INFINITY, f32::NEG_INFINITY);
         for _ in 0..200 {
             step_simulation(&mut world, &mut engine, &mut time, 20, None);
-            adaptation = adaptation.max(adaptation_level(
-                &world.get::<&AdaptationCurrent>(adaptive).unwrap(),
-            ));
-            burst = burst.max(burst_level(&world.get::<&BurstCurrent>(bursting).unwrap()));
+            for (level, _) in levels(&world, neuron) {
+                lowest = lowest.min(level);
+                highest = highest.max(level);
+            }
         }
-        assert!(adaptation > 0.1, "{adaptation}");
-        assert!(burst > 0.1, "{burst}");
+        (lowest, highest)
+    }
+
+    #[test]
+    fn the_adaptation_gauge_fills_while_a_driven_neuron_runs() {
+        let (_, highest) = lowest_and_highest_level(crate::elements::Element::AdaptiveNeuron);
+        assert!(highest > 0.1, "{highest}");
+    }
+
+    #[test]
+    fn burst_gauges_start_full_and_empty_while_a_driven_neuron_runs() {
+        use crate::elements::Element;
+
+        for element in [
+            Element::BurstNeuron,
+            Element::ThalamicNeuron,
+            Element::DeprecatedBurstNeuron,
+        ] {
+            let (world, neuron) = driven(element);
+            let resting: Vec<f32> = levels(&world, neuron)
+                .into_iter()
+                .map(|(level, _)| level)
+                .collect();
+            assert_eq!(resting, [1.0], "{element:?}");
+            let (lowest, _) = lowest_and_highest_level(element);
+            assert!(lowest < 0.5, "{element:?} {lowest}");
+        }
     }
 }

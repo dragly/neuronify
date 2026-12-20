@@ -12,6 +12,8 @@ pub enum Element {
     InhibitoryNeuron,
     AdaptiveNeuron,
     BurstNeuron,
+    ThalamicNeuron,
+    DeprecatedBurstNeuron,
     Stimulus(Stimulus),
     Note,
 }
@@ -22,7 +24,9 @@ impl Element {
             Element::ExcitatoryNeuron
             | Element::InhibitoryNeuron
             | Element::AdaptiveNeuron
-            | Element::BurstNeuron => true,
+            | Element::BurstNeuron
+            | Element::ThalamicNeuron
+            | Element::DeprecatedBurstNeuron => true,
             Element::Stimulus(_) | Element::Note => false,
         }
     }
@@ -46,6 +50,20 @@ impl Element {
                     .build(),
             ),
             Element::BurstNeuron => world.spawn(
+                neuron(position, NeuronType::Excitatory)
+                    .add(CalciumPlateau::default())
+                    .build(),
+            ),
+            Element::ThalamicNeuron => world.spawn(
+                neuron(position, NeuronType::Excitatory)
+                    .add(LeakyNeuron {
+                        initial_potential: THALAMIC_RESET,
+                        ..LeakyNeuron::default()
+                    })
+                    .add(LowThresholdCalcium::default())
+                    .build(),
+            ),
+            Element::DeprecatedBurstNeuron => world.spawn(
                 neuron(position, NeuronType::Excitatory)
                     .add(BurstCurrent::default())
                     .build(),
