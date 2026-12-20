@@ -121,8 +121,40 @@ impl Harness {
         self.time += 0.1;
     }
 
+    fn embedded(screen: Vec2, world: World, selection: Option<Entity>) -> Harness {
+        let mut harness = Harness::sized(screen, false, world, selection);
+        harness.gui = Gui::new(Hosting::Embed);
+        for _ in 0..3 {
+            harness.frame(vec![]);
+        }
+        harness
+    }
+
     fn editing(&self) -> bool {
         self.editor.tool.edits()
+    }
+
+    fn shown_areas(&self) -> Vec<Id> {
+        let mut shown: Vec<Id> = self.context.memory(|memory| {
+            memory
+                .areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|layer| layer.order != Order::Background)
+                .map(|layer| layer.id)
+                .collect()
+        });
+        shown.sort_by_key(|id| id.value());
+        shown
+    }
+
+    fn click_area(&mut self, id: &str) {
+        self.frame(vec![]);
+        let rect = self
+            .context
+            .memory(|memory| memory.area_rect(Id::new(id)))
+            .unwrap_or_else(|| panic!("{id} is not on screen"));
+        self.click(rect.center());
     }
 
     fn click(&mut self, position: Pos2) {
@@ -2042,4 +2074,91 @@ fn a_scene_that_empties_again_suggests_something_new() {
         })
         .collect();
     assert!(suggested.len() > 1);
+}
+
+fn only(ids: &[&str]) -> Vec<Id> {
+    let mut ids: Vec<Id> = ids.iter().map(Id::new).collect();
+    ids.sort_by_key(|id| id.value());
+    ids
+}
+
+#[test]
+fn an_embed_shows_only_edit_and_full_screen_until_edit_is_pressed() {
+    for screen in [SCREEN, PHONE] {
+        let mut harness = Harness::embedded(screen, World::new(), None);
+        assert_eq!(
+            harness.shown_areas(),
+            only(&["edit_button", "full_screen_button"])
+        );
+        harness.click_area("edit_button");
+        assert!(harness.editing());
+        let shown = harness.shown_areas();
+        assert!(shown.contains(&Id::new("full_screen_button")));
+        assert!(shown.len() > 2);
+        assert!(!shown.contains(&Id::new("back_button")));
+        assert!(!shown.contains(&Id::new("corner_buttons")));
+    }
+}
+
+#[test]
+fn full_screen_keeps_its_corner_while_an_embed_unfolds() {
+    for screen in [SCREEN, PHONE] {
+        let mut harness = Harness::embedded(screen, World::new(), None);
+        let area = |harness: &Harness| {
+            harness
+                .context
+                .memory(|memory| memory.area_rect(Id::new("full_screen_button")))
+                .unwrap()
+        };
+        let folded = area(&harness);
+        harness.click_area("edit_button");
+        assert_eq!(area(&harness), folded);
+    }
+}
+
+#[test]
+fn done_folds_an_embed_on_phones() {
+    let mut harness = Harness::embedded(PHONE, World::new(), None);
+    harness.click_area("edit_button");
+    harness.click_area("done_button");
+    assert!(!harness.editing());
+    assert_eq!(
+        harness.shown_areas(),
+        only(&["edit_button", "full_screen_button"])
+    );
+}
+
+#[test]
+fn view_on_the_rail_folds_an_embed() {
+    let mut harness = Harness::embedded(SCREEN, World::new(), None);
+    harness.click_area("edit_button");
+    harness.click_text("View");
+    assert!(!harness.editing());
+    assert!(!harness.shows("Neurons"));
+}
+
+#[test]
+fn a_selection_unfolds_an_embed() {
+    let (world, neuron) = one_neuron();
+    let harness = Harness::embedded(SCREEN, world, Some(neuron));
+    assert!(harness.editing());
+    assert!(harness.shows("Neurons"));
+}
+
+#[test]
+fn the_menu_of_an_embed_leaves_out_open_and_examples() {
+    let mut harness = Harness::embedded(SCREEN, World::new(), None);
+    harness.click_area("edit_button");
+    harness.click_text("Menu");
+    assert!(harness.shows("Save…"));
+    assert!(harness.shows("About Neuronify"));
+    assert!(!harness.shows("Open…"));
+    assert!(!harness.shows("Examples"));
+}
+
+#[test]
+fn a_folded_embed_frames_its_scene_in_the_whole_canvas() {
+    let harness = Harness::embedded(SCREEN, World::new(), None);
+    let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
+    assert_eq!(harness.gui.canvas_area(screen, &harness.editor), screen);
 }
