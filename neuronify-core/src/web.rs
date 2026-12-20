@@ -20,13 +20,17 @@ use web_sys::{
     HtmlElement, HtmlInputElement, HtmlTextAreaElement, Response, ShareData, Url,
 };
 
+use crate::app::Start;
+
 const REVOKE_DELAY_MS: i32 = 10_000;
 const TICK_MS: u32 = 10;
 const THUMP_MS: u32 = 35;
 const SNAP_GAP_MS: u32 = 60;
 const SHARED_TYPE: &str = "application/octet-stream";
 const EMBEDDED_KEYBOARD: f32 = 0.5;
-const KEYBOARD_STYLE: &str = "position: absolute; left: 0; top: 0; opacity: 0; \
+const STARTING_CANVAS: &str = "canvas[data-neuronify-state=starting]";
+const EMBEDDED_FILE: &str = "data-neuronify";
+const KEYBOARD_STYLE: &str = "left: 0; top: 0; opacity: 0; \
     pointer-events: none; border: 0; padding: 0; margin: 0; resize: none; overflow: hidden; \
     font-size: 16px;";
 
@@ -124,14 +128,44 @@ thread_local! {
     static COVERED_BY_KEYBOARD: Cell<f32> = const { Cell::new(0.0) };
     static SHARING: Cell<bool> = const { Cell::new(false) };
     static SHARE_FAILURE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    static EMBEDDED_CANVAS: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
 }
 
-/// Starts fetching the file named by the `file` query parameter.
-/// Returns false if the page names no file.
-pub fn fetch_requested_file() -> bool {
-    let Some(url) = requested_file() else {
-        return false;
-    };
+pub fn start() -> Start {
+    if let Some(canvas) = starting_canvas() {
+        if canvas.id().is_empty() {
+            canvas.set_id(&format!("neuronify-{:08x}", rand::random::<u32>()));
+        }
+        let start = Start::Embed {
+            canvas: canvas.id(),
+        };
+        if let Some(url) = canvas.get_attribute(EMBEDDED_FILE) {
+            fetch_file(url);
+        }
+        LOADING_SCREEN_SHOWN.set(false);
+        EMBEDDED_CANVAS.set(Some(canvas));
+        return start;
+    }
+    match requested_file() {
+        Some(url) => {
+            fetch_file(url);
+            Start::File
+        }
+        None => Start::Landing,
+    }
+}
+
+fn starting_canvas() -> Option<HtmlElement> {
+    document()
+        .ok()?
+        .query_selector(STARTING_CANVAS)
+        .ok()
+        .flatten()?
+        .dyn_into()
+        .ok()
+}
+
+fn fetch_file(url: String) {
     FETCHING.set(true);
     wasm_bindgen_futures::spawn_local(async move {
         let result = fetch_bytes(&url)
@@ -150,7 +184,6 @@ pub fn fetch_requested_file() -> bool {
         LOADED.with(|loaded| *loaded.borrow_mut() = Some(result));
         FETCHING.set(false);
     });
-    true
 }
 
 /// Returns a fetched or picked file once, after it has been read.
@@ -508,9 +541,11 @@ fn hidden_by_keyboard(context: &egui::Context) -> f32 {
 }
 
 fn below_visual_viewport(window: &web_sys::Window) -> f32 {
-    let page = window
-        .document()
-        .and_then(|document| document.document_element());
+    let page = embedded_canvas().map(web_sys::Element::from).or_else(|| {
+        window
+            .document()
+            .and_then(|document| document.document_element())
+    });
     let (Some(viewport), Some(page)) = (window.visual_viewport(), page) else {
         return 0.0;
     };
@@ -570,7 +605,7 @@ impl Keyboard {
     fn attach() -> Result<Self, JsValue> {
         let document = document()?;
         let area: HtmlTextAreaElement = document.create_element("textarea")?.dyn_into()?;
-        area.set_attribute("style", KEYBOARD_STYLE)?;
+        area.set_attribute("style", &keyboard_style())?;
         document.body().ok_or("no body")?.append_child(&area)?;
         Ok(Self {
             area,
@@ -624,8 +659,10 @@ impl Keyboard {
             return;
         }
         let style = format!(
-            "{KEYBOARD_STYLE} width: {}px; height: {}px;",
-            size.x, size.y
+            "{} width: {}px; height: {}px;",
+            keyboard_style(),
+            size.x,
+            size.y
         );
         match self.area.set_attribute("style", &style) {
             Ok(()) => self.size = size,
@@ -678,6 +715,18 @@ impl Keyboard {
             }
         }
     }
+}
+
+fn embedded_canvas() -> Option<HtmlElement> {
+    EMBEDDED_CANVAS.with_borrow(Clone::clone)
+}
+
+fn keyboard_style() -> String {
+    let position = match embedded_canvas() {
+        Some(_) => "fixed",
+        None => "absolute",
+    };
+    format!("position: {position}; {KEYBOARD_STYLE}")
 }
 
 fn chars_in(text: &str, utf16_units: u32) -> usize {

@@ -268,7 +268,7 @@ from Neuronify 1 files (`.nfy`) by their first bytes:
 ```mermaid
 flowchart TB
   openNative["<b>Native</b><br/>Open, command line"] --> bytes
-  openWeb["<b>Web</b><br/>Open, ?file="] --> bytes
+  openWeb["<b>Web</b><br/>Open, ?file=, embeds"] --> bytes
   bytes["load_from_bytes"] -->|"save file"| load["serialization::load"]
   bytes -->|"otherwise"| legacy["Neuronify 1 file:<br/>parse and convert"]
   stored["Library and<br/>examples"] --> load
@@ -326,6 +326,7 @@ On the web, each edit also writes a backup to local storage,
 which `Library::poll` saves into the library on the next start.
 A file opened through the dialog joins the library at once,
 and an example or `?file=` only once it is edited.
+An embed keeps its library in memory, so its edits are gone after a reload.
 The library writes its name and description for a simulation into the file on every save,
 and when it reads the files again, the name in a file wins over the file name or the IndexedDB record.
 On native, it remembers which file each simulation came from,
@@ -601,6 +602,16 @@ and `Report` turns that, the build and a comment into the text that Copy puts on
 and Open issue puts in a new GitHub issue.
 `links` copies and opens links on a click, and on the web at the pointer's release,
 since Safari allows both only while the browser handles the event.
+
+### Embedded on a web page
+
+`embed.js` in the web build starts Neuronify in each `<canvas data-neuronify="file.neuronify">`
+on a page when it scrolls near.
+Each canvas runs its own wasm instance, since winit allows one event loop per instance,
+but the page fetches and compiles the wasm once.
+A post-build hook writes the build's hashed file names into `embed.js`.
+`web::start` finds the canvas that is starting and fetches its file,
+and `Start::Embed` runs Neuronify there without the landing screen and with a library in memory.
 
 ### Tests
 
