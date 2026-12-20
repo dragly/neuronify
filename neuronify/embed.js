@@ -34,6 +34,7 @@ function start(canvas) {
   previous = previous.then(async () => {
     try {
       const [{ default: init }, module] = await Promise.all([import(glue), compile()]);
+      canvas.dataset.neuronifyApp = new URL("./", import.meta.url).href;
       canvas.dataset.neuronifyState = "starting";
       await init({ module_or_path: module });
     } catch (error) {
