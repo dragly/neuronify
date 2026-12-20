@@ -2150,10 +2150,30 @@ fn the_menu_of_an_embed_leaves_out_open_and_examples() {
     let mut harness = Harness::embedded(SCREEN, World::new(), None);
     harness.click_area("edit_button");
     harness.click_text("Menu");
+    assert!(harness.shows("Open in Neuronify"));
     assert!(harness.shows("Save…"));
     assert!(harness.shows("About Neuronify"));
     assert!(!harness.shows("Open…"));
     assert!(!harness.shows("Examples"));
+}
+
+#[test]
+fn the_app_leaves_open_in_neuronify_out_of_its_menu() {
+    let mut harness = Harness::new(true);
+    harness.click_text("Menu");
+    assert!(harness.shows("Open…"));
+    assert!(!harness.shows("Open in Neuronify"));
+}
+
+#[test]
+fn an_embed_offers_its_scene_only_while_its_menu_is_open() {
+    let mut harness = Harness::embedded(SCREEN, World::new(), None);
+    harness.click_area("edit_button");
+    assert!(!harness.gui.offers_scene());
+    harness.click_text("Menu");
+    assert!(harness.gui.offers_scene());
+    harness.click_text("Menu");
+    assert!(!harness.gui.offers_scene());
 }
 
 #[test]
