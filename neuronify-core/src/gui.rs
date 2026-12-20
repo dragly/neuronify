@@ -100,6 +100,7 @@ pub struct Controls<'a> {
 
 #[derive(Default)]
 pub struct Gui {
+    hosting: Hosting,
     rail: Rail,
     inspector: Inspector,
     menu_open: bool,
@@ -108,6 +109,13 @@ pub struct Gui {
 }
 
 impl Gui {
+    pub fn new(hosting: Hosting) -> Gui {
+        Gui {
+            hosting,
+            ..Default::default()
+        }
+    }
+
     pub fn forget_world(&mut self) {
         self.empty_scene.forget();
     }
@@ -116,16 +124,50 @@ impl Gui {
         self.rail.is_shown()
     }
 
+    pub fn folds(&self, editor: &Editor) -> bool {
+        self.hosting == Hosting::Embed && !editor.tool.edits()
+    }
+
+    pub fn canvas_area(&self, screen: Rect, editor: &Editor) -> Rect {
+        match self.folds(editor) {
+            true => screen,
+            false => canvas_area(screen, self.rail.is_shown()),
+        }
+    }
+
     pub fn show(&mut self, context: &Context, controls: Controls) -> Option<MenuChoice> {
         if controls.editor.selection.is_some() && !controls.editor.tool.edits() {
             controls.editor.tool = Tool::Edit;
         }
         history_shortcuts(context, controls.editor, controls.world);
         self.rail.shortcuts(context, controls.editor);
-        if is_compact(context.content_rect()) {
+        if self.folds(controls.editor) {
+            self.folded(context, controls);
+            None
+        } else if is_compact(context.content_rect()) {
             self.compact(context, controls)
         } else {
             self.wide(context, controls)
+        }
+    }
+
+    fn folded(&mut self, context: &Context, controls: Controls) {
+        self.menu_open = false;
+        self.playback_open = false;
+        let chrome = Chrome::of(*controls.theme);
+        full_screen_button(context, chrome);
+        let (anchor, offset) = match is_compact(context.content_rect()) {
+            true => (Align2::RIGHT_TOP, vec2(-MARGIN, MARGIN)),
+            false => (
+                Align2::RIGHT_BOTTOM,
+                vec2(-(MARGIN + FAB_SIZE + FAB_GAP), -MARGIN),
+            ),
+        };
+        let edit = floating(context, "edit_button", anchor, offset, |ui| {
+            fab(ui, chrome, Icon::Pencil, "Edit", false)
+        });
+        if edit.clicked() {
+            controls.editor.tool = Tool::Edit;
         }
     }
 
@@ -134,8 +176,10 @@ impl Gui {
         let chrome = Chrome::of(theme);
         let editing = controls.editor.tool.edits();
         let mut choice = None;
-        if corner_buttons(context, theme) {
-            choice = Some(MenuChoice::Examples);
+        match self.hosting {
+            Hosting::App if corner_buttons(context, theme) => choice = Some(MenuChoice::Examples),
+            Hosting::App => {}
+            Hosting::Embed => full_screen_button(context, chrome),
         }
         if editing {
             floating(
@@ -221,15 +265,20 @@ impl Gui {
         let chrome = Chrome::of(theme);
         let editing = controls.editor.tool.edits();
         let mut choice = None;
-        let back = floating(
-            context,
-            "back_button",
-            Align2::LEFT_TOP,
-            vec2(MARGIN, MARGIN),
-            |ui| fab(ui, chrome, Icon::Back, "Examples", false),
-        );
-        if back.clicked() {
-            choice = Some(MenuChoice::Examples);
+        match self.hosting {
+            Hosting::App => {
+                let back = floating(
+                    context,
+                    "back_button",
+                    Align2::LEFT_TOP,
+                    vec2(MARGIN, MARGIN),
+                    |ui| fab(ui, chrome, Icon::Back, "Examples", false),
+                );
+                if back.clicked() {
+                    choice = Some(MenuChoice::Examples);
+                }
+            }
+            Hosting::Embed => full_screen_button(context, chrome),
         }
         let more_inset = if editing {
             MARGIN + FAB_SIZE + FAB_GAP
@@ -327,7 +376,7 @@ impl Gui {
         if !self.menu_open {
             return None;
         }
-        let shown = menu(context, pivot, position, controls);
+        let shown = menu(context, self.hosting, pivot, position, controls);
         let pressed_elsewhere = context.input(|input| {
             input.pointer.any_pressed()
                 && input.pointer.interact_pos().is_some_and(|position| {
@@ -565,6 +614,21 @@ fn floating(
         .inner
 }
 
+fn full_screen_button(context: &Context, chrome: &Chrome) {
+    let (icon, label) = match crate::full_screen::is_on() {
+        true => (Icon::Shrink, "Leave full screen"),
+        false => (Icon::Expand, "Full screen"),
+    };
+    let (anchor, offset) = match is_compact(context.content_rect()) {
+        true => (Align2::LEFT_TOP, vec2(MARGIN, MARGIN)),
+        false => (Align2::RIGHT_BOTTOM, vec2(-MARGIN, -MARGIN)),
+    };
+    let button = floating(context, "full_screen_button", anchor, offset, |ui| {
+        fab(ui, chrome, icon, label, false)
+    });
+    crate::full_screen::toggle_on_click(&button);
+}
+
 fn corner_buttons(context: &Context, theme: Theme) -> bool {
     let chrome = Chrome::of(theme);
     let mut examples_clicked = false;
@@ -585,7 +649,13 @@ struct ShownMenu {
     rect: Rect,
 }
 
-fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Controls) -> ShownMenu {
+fn menu(
+    context: &Context,
+    hosting: Hosting,
+    pivot: Align2,
+    position: Pos2,
+    controls: &mut Controls,
+) -> ShownMenu {
     let chrome = Chrome::of(*controls.theme);
     let saving = controls.saving;
     let mut picked = None;
@@ -604,7 +674,8 @@ fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Control
                 ui.set_max_height(room);
                 ScrollArea::vertical().show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-                    if icon_row(ui, chrome, Icon::Folder, "Open…").clicked() {
+                    let app = hosting == Hosting::App;
+                    if app && icon_row(ui, chrome, Icon::Folder, "Open…").clicked() {
                         picked = Some(MenuChoice::Open);
                     }
                     if saving != Saving::Share
@@ -617,7 +688,7 @@ fn menu(context: &Context, pivot: Align2, position: Pos2, controls: &mut Control
                     {
                         picked = Some(MenuChoice::Share);
                     }
-                    if icon_row(ui, chrome, Icon::Grid, "Examples").clicked() {
+                    if app && icon_row(ui, chrome, Icon::Grid, "Examples").clicked() {
                         picked = Some(MenuChoice::Examples);
                     }
                     if icon_row(ui, chrome, Icon::Info, "About Neuronify").clicked() {
