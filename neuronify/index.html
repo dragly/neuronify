@@ -16,6 +16,9 @@
     <link data-trunk rel="copy-file" href="neuron-tile.js" />
     <link data-trunk rel="copy-file" href="neuron-icon.js" />
     <link data-trunk rel="copy-file" href="embed.js" />
+    <link data-trunk rel="copy-file" href="loading-tile.js" />
+    <link data-trunk rel="copy-file" href="loading-tile.css" />
+    <link rel="modulepreload" href="loading-tile.js" />
     <link rel="modulepreload" href="neuron-tile.js" />
     <link rel="modulepreload" href="neuron-icon.js" />
     <script>
@@ -26,6 +29,7 @@
         document.documentElement.classList.add("scene");
       }
     </script>
+    <link data-trunk rel="inline" href="loading-tile.css" />
     <style>
       :root {
         --background: #eceff5;
@@ -81,93 +85,11 @@
       }
       .tile {
         --size: min(100vw - 72px, 400px, (100vh - 210px) * 1.1);
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        width: var(--size);
-        border-radius: calc(0.225 * var(--size));
-        background: linear-gradient(#327dda, #1b64c2);
-        box-shadow: 0 22px 56px -8px var(--shadow), 0 4px 14px var(--shadow);
       }
       @supports (height: 1dvh) {
         .tile {
           --size: min(100vw - 72px, 400px, (100dvh - 210px) * 1.1);
         }
-      }
-      #neuron {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        opacity: 0;
-        transition: opacity 200ms ease-out;
-      }
-      #neuron.shown {
-        opacity: 1;
-      }
-      .lens .plot {
-        visibility: hidden;
-      }
-      .lens .status {
-        border-top-color: transparent;
-      }
-      .icon {
-        width: 100%;
-        aspect-ratio: 1;
-        margin: -6% 0 -14%;
-      }
-      .panel {
-        position: relative;
-        width: 78%;
-        margin-bottom: 11%;
-      }
-      .plot {
-        position: relative;
-        height: 70px;
-        overflow: hidden;
-      }
-      .window,
-      .inner {
-        position: absolute;
-        inset: 0;
-        transition: transform 240ms linear;
-        will-change: transform;
-      }
-      .window {
-        overflow: hidden;
-        transform: translateX(-100%);
-      }
-      .inner {
-        transform: translateX(100%);
-      }
-      .inner svg {
-        display: block;
-        width: 100%;
-        height: 100%;
-        overflow: visible;
-      }
-      .inner path {
-        fill: none;
-        stroke: #ffffff;
-        stroke-width: 2;
-        stroke-linejoin: round;
-        vector-effect: non-scaling-stroke;
-      }
-      .status {
-        display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        margin-top: 10px;
-        padding-top: 9px;
-        border-top: 1px solid rgba(255, 255, 255, 0.3);
-        color: rgba(255, 255, 255, 0.84);
-        font: 300 13px Ubuntu, system-ui, -apple-system, "Segoe UI", sans-serif;
-      }
-      #percent {
-        color: #ffffff;
-        font: 12.5px Hack, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
-        font-variant-numeric: tabular-nums;
       }
       .page {
         width: min(100% - 32px, 1100px);
@@ -338,12 +260,6 @@
       .scene .page {
         display: none;
       }
-      @media (prefers-reduced-motion: reduce) {
-        .window,
-        .inner {
-          transition: none;
-        }
-      }
     </style>
   </head>
   <body>
@@ -424,13 +340,13 @@
       </div>
       <div class="center" aria-hidden="true">
         <div class="tile">
-          <canvas id="neuron"></canvas>
+          <canvas class="neuron"></canvas>
           <div class="icon"></div>
           <div class="panel">
             <div class="plot">
-              <div class="window"><div class="inner" id="trace"></div></div>
+              <div class="window"><div class="inner"></div></div>
             </div>
-            <div class="status"><span>Loading</span><span id="percent">0 %</span></div>
+            <div class="status"><span>Loading</span><span class="percent">0 %</span></div>
           </div>
         </div>
       </div>

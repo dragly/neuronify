@@ -297,8 +297,8 @@ function measure(tile) {
   };
 }
 
-function tracePoints(plot) {
-  const svg = document.querySelector("#trace svg");
+function tracePoints(tile, plot) {
+  const svg = tile.querySelector(".inner svg");
   const { width, height } = svg.viewBox.baseVal;
   const values = svg.querySelector("path").getAttribute("d").match(/-?[\d.]+/g).map(Number);
   const [x0, y0, x1, y1] = plot;
@@ -326,7 +326,7 @@ function drawStill(canvas, layout) {
   context.fill(path, "evenodd");
 }
 
-async function startLens(canvas, onFirstFrame) {
+async function startLens(tile, canvas, onFirstFrame) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "low-power" });
   if (!adapter) return null;
   const device = await adapter.requestDevice();
@@ -431,7 +431,7 @@ async function startLens(canvas, onFirstFrame) {
         const spent = [traceField];
         traceField = field(columns, rows);
         spent.push(
-          buffer(tracePoints(layout.plot), GPUBufferUsage.STORAGE),
+          buffer(tracePoints(tile, layout.plot), GPUBufferUsage.STORAGE),
           buffer(new Float32Array([area[0], area[1], TRACE_TEXEL, TRACE_PAD]), GPUBufferUsage.UNIFORM),
         );
         bake(traceField, tracePipeline, spent.slice(1));
@@ -466,12 +466,10 @@ async function startLens(canvas, onFirstFrame) {
   };
 }
 
-export default async function () {
-  const loading = document.getElementById("loading");
-  const tile = loading?.querySelector(".tile");
-  if (!tile) return null;
-  let canvas = document.getElementById("neuron");
-  const lens = await startLens(canvas, () => {
+export default async function (loading) {
+  const tile = loading.querySelector(".tile");
+  let canvas = tile.querySelector(".neuron");
+  const lens = await startLens(tile, canvas, () => {
     canvas.classList.add("shown");
     tile.classList.add("lens");
   }).catch((error) => {

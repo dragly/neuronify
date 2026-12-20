@@ -1,0 +1,93 @@
+.tile {
+  --unit: 1px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: var(--size);
+  border-radius: calc(0.225 * var(--size));
+  background: linear-gradient(#327dda, #1b64c2);
+  box-shadow:
+    0 calc(22 * var(--unit)) calc(56 * var(--unit)) calc(-8 * var(--unit)) var(--shadow),
+    0 calc(4 * var(--unit)) calc(14 * var(--unit)) var(--shadow);
+}
+.neuron {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+.neuron.shown {
+  opacity: 1;
+}
+.lens .plot {
+  visibility: hidden;
+}
+.lens .status {
+  border-top-color: transparent;
+}
+.icon {
+  width: 100%;
+  aspect-ratio: 1;
+  margin: -6% 0 -14%;
+}
+.panel {
+  position: relative;
+  width: 78%;
+  margin-bottom: 11%;
+}
+.plot {
+  position: relative;
+  height: calc(70 * var(--unit));
+  overflow: hidden;
+}
+.window,
+.inner {
+  position: absolute;
+  inset: 0;
+  transition: transform 240ms linear;
+  will-change: transform;
+}
+.window {
+  overflow: hidden;
+  transform: translateX(-100%);
+}
+.inner {
+  transform: translateX(100%);
+}
+.inner svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.inner path {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.status {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: calc(10 * var(--unit));
+  padding-top: calc(9 * var(--unit));
+  border-top: 1px solid rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.84);
+  font: 300 calc(13 * var(--unit)) Ubuntu, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.percent {
+  color: #ffffff;
+  font: calc(12.5 * var(--unit)) Hack, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .window,
+  .inner {
+    transition: none;
+  }
+}
