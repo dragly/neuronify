@@ -23,4 +23,4 @@ command_arguments = ["correct-wasm-size.sh"]
 [[hooks]]
 stage = "post_build"
 command = "sh"
-command_arguments = ["name-embed-files.sh"]
+command_arguments = ["fill-in-embed.sh"]

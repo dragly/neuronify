@@ -1,7 +1,7 @@
 //! Files in the browser: loading one named in the page URL, as in
 //! `index.html?file=examples/tutorial/2_leaks.neuronify`, loading one the user picks,
 //! and downloading or sharing a save.
-//! Also hides the loading screen of `index.html` once there is something to show,
+//! Also hides the loading screen of `index.html` or of an embed once there is something to show,
 //! and types into egui text fields from a hidden text area so phones show their keyboard,
 //! measuring how much of the page the keyboard covers.
 //!
@@ -31,6 +31,9 @@ const SHARED_TYPE: &str = "application/octet-stream";
 const EMBEDDED_KEYBOARD: f32 = 0.5;
 const STARTING_CANVAS: &str = "canvas[data-neuronify-state=starting]";
 const EMBEDDED_FILE: &str = "data-neuronify";
+const EMBED_STATE: &str = "data-neuronify-state";
+const LOADING_EMBED: &str = "loading";
+const RUNNING_EMBED: &str = "running";
 const APP_ADDRESS: &str = "data-neuronify-app";
 const SCENE_IN_ADDRESS: &str = "#scene=";
 const FILLED_WINDOW_STYLE: &str = "position: fixed; inset: 0; width: 100%; height: 100%; \
@@ -159,7 +162,7 @@ pub fn start() -> Start {
         if let Some(url) = canvas.get_attribute(EMBEDDED_FILE) {
             fetch_file(url);
         }
-        LOADING_SCREEN_SHOWN.set(false);
+        set_embed_state(&canvas, LOADING_EMBED);
         EMBEDDED_CANVAS.set(Some(canvas));
         return start;
     }
@@ -248,11 +251,19 @@ pub fn hide_loading_screen_when_ready() {
     if FETCHING.get() || !LOADING_SCREEN_SHOWN.replace(false) {
         return;
     }
-    if let Some(screen) = document()
+    if let Some(canvas) = embedded_canvas() {
+        set_embed_state(&canvas, RUNNING_EMBED);
+    } else if let Some(screen) = document()
         .ok()
         .and_then(|document| document.get_element_by_id("loading"))
     {
         screen.set_class_name("done");
+    }
+}
+
+fn set_embed_state(canvas: &HtmlElement, state: &str) {
+    if let Err(error) = canvas.set_attribute(EMBED_STATE, state) {
+        log::warn!("Could not mark the embed {state}: {}", reason(&error));
     }
 }
 

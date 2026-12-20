@@ -613,9 +613,14 @@ since Safari allows both only while the browser handles the event.
 on a page when it scrolls near.
 Each canvas runs its own wasm instance, since winit allows one event loop per instance,
 but the page fetches and compiles the wasm once.
-A post-build hook writes the build's hashed file names into `embed.js`.
-`web::start` finds the canvas that is starting and fetches its file,
+A post-build hook writes the build's hashed file names and the wasm's size into `embed.js`.
+`embed.js` wraps each canvas in a `neuronify-embed` element
+whose shadow root covers it with the loading tile of `index.html`,
+so the page's styles and the tile's stay apart
+(both take the tile from `loading-tile.css` and `loading-tile.js`).
+`web::start` finds the canvas that is starting, marks it loading and fetches its file,
 and `Start::Embed` runs Neuronify there without the landing screen and with a library in memory.
+The first frame after the file has loaded marks the canvas running, and the tile fades out.
 While the tool only views, `Gui` folds an embed to an Edit and a Full screen button,
 and the canvas leaves the wheel, drags and pinches to the page.
 Full screen uses the browser's fullscreen for the canvas,
