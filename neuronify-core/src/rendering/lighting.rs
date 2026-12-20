@@ -20,28 +20,19 @@ pub fn configure_lighting(application: &mut visula::Application, theme: Theme) {
     application.light.direction = Vec3::new(-0.3, -1.0, -0.2).normalize();
     application.light.shadow_distance = 300.0;
     // Colours stay as they are, since they show the voltage
-    application.post_processor.config.tonemapping = Tonemapping::None;
+    application.view.post_processor.config.tonemapping = Tonemapping::None;
     set_theme_lighting(application, theme);
-    application.post_processor.config.bloom = Some(BloomConfig {
+    application.view.post_processor.config.bloom = Some(BloomConfig {
         threshold: BLOOM_THRESHOLD,
         intensity: 1.75,
         mip_levels: 5,
     });
-    application.post_processor.enable_bloom(
-        &application.device,
-        application.config.width,
-        application.config.height,
-    );
+    application.view.enable_bloom(&application.device);
     // visula's SSAO expects a multisampled depth buffer, which the web build does not have
     #[cfg(not(target_arch = "wasm32"))]
-    application.post_processor.enable_ssao(
-        &application.device,
-        &application.queue,
-        application.config.width,
-        application.config.height,
-        &application.camera,
-        &application.depth_texture,
-    );
+    application
+        .view
+        .enable_ssao(&application.device, &application.queue);
 }
 
 /// visula's ambient and fill light are fixed, so a shadow keeps about a fifth of the
@@ -55,7 +46,7 @@ pub fn set_theme_lighting(application: &mut visula::Application, theme: Theme) {
     };
     application.light.intensity = intensity;
     application.light.color = Vec3::splat(brightness);
-    application.post_processor.config.ssao = Some(SsaoConfig {
+    application.view.post_processor.config.ssao = Some(SsaoConfig {
         radius: 2.0,
         bias: 0.02,
         intensity: occlusion,

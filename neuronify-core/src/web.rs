@@ -247,9 +247,18 @@ fn absolute(url: &str) -> Option<String> {
     Url::new_with_base(url, &page).ok().map(|url| url.href())
 }
 
-pub fn hide_loading_screen_when_ready() {
-    if FETCHING.get() || !LOADING_SCREEN_SHOWN.replace(false) {
-        return;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadingScreen {
+    Shown,
+    Hidden,
+}
+
+pub fn hide_loading_screen_when_ready() -> LoadingScreen {
+    if FETCHING.get() {
+        return LoadingScreen::Shown;
+    }
+    if !LOADING_SCREEN_SHOWN.replace(false) {
+        return LoadingScreen::Hidden;
     }
     if let Some(canvas) = embedded_canvas() {
         set_embed_state(&canvas, RUNNING_EMBED);
@@ -259,6 +268,7 @@ pub fn hide_loading_screen_when_ready() {
     {
         screen.set_class_name("done");
     }
+    LoadingScreen::Hidden
 }
 
 fn set_embed_state(canvas: &HtmlElement, state: &str) {

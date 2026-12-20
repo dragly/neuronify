@@ -25,6 +25,10 @@ impl FrameClock {
         self.fps
     }
 
+    pub fn resume(&mut self) {
+        self.last_frame = now();
+    }
+
     pub fn tick(&mut self) -> Seconds {
         #[cfg(not(target_arch = "wasm32"))]
         self.wait_for_next_frame();

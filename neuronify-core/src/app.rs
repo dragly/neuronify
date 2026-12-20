@@ -75,6 +75,7 @@ impl Start {
         visula::RunConfig {
             canvas_name,
             click_to_activate: false,
+            app_id: None,
         }
     }
 
@@ -955,7 +956,9 @@ impl visula::Simulation for Neuronify {
             self.show_landing();
         }
         #[cfg(target_arch = "wasm32")]
-        crate::web::hide_loading_screen_when_ready();
+        if crate::web::hide_loading_screen_when_ready() == crate::web::LoadingScreen::Shown {
+            application.window.request_redraw();
+        }
         #[cfg(target_arch = "wasm32")]
         self.apply_scrolling(application);
         let reach = self.touch_reach * application.window.scale_factor();
@@ -1365,7 +1368,10 @@ impl visula::Simulation for Neuronify {
             } => {
                 self.visibility = match occluded {
                     true => Visibility::Occluded,
-                    false => Visibility::Visible,
+                    false => {
+                        self.frame_clock.resume();
+                        Visibility::Visible
+                    }
                 };
             }
             _ => {}

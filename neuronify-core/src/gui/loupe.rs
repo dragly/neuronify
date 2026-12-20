@@ -223,7 +223,9 @@ pub fn prepare_loupe(application: &mut visula::Application) {
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(&application.post_processor.hdr_view),
+                resource: wgpu::BindingResource::TextureView(
+                    &application.view.post_processor.hdr_view,
+                ),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
