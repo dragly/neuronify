@@ -232,6 +232,9 @@ flowchart TB
 At speed 1, a second on screen is 6.25 ms of simulated time, as in Neuronify 1
 (the speed goes from 0.5 to 8, and is 2 by default).
 The landing previews step their own worlds the same way.
+Neither clock steps the scene while something hides it:
+the landing screen, About, a share sheet,
+or the window being out of view, as for an embed scrolled off the page.
 Cables are both the electrical and the mechanical structure,
 but a cable's electrical length is fixed when it is made,
 so stretching it on screen doesn't change the model.
