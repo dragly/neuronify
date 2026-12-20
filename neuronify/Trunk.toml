@@ -19,3 +19,8 @@ watch = [".", "../neuronify-core"]
 stage = "post_build"
 command = "sh"
 command_arguments = ["correct-wasm-size.sh"]
+
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["name-embed-files.sh"]

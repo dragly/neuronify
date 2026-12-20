@@ -10,7 +10,7 @@ use crate::examples::{self, Example, ExamplesShown};
 use crate::feedback::{self, Feedback, Pointer};
 use crate::fire_hint::FireHint;
 use crate::frame_clock::{FrameClock, StepClock};
-use crate::gui::{self, FileError, Gui, MenuChoice, Saving};
+use crate::gui::{self, FileError, Gui, Hosting, MenuChoice, Saving};
 use crate::inertia::Inertia;
 use crate::landing::about::{AboutChoice, AboutScreen, Build};
 use crate::landing::{LandingChoice, LandingScreen};
@@ -36,10 +36,47 @@ use crate::tools::{ConnectionHint, Tool};
 const SAVED_NAME: &str = "circuit.neuronify";
 const HITBOX_TILE: f32 = 32.0;
 const FIRE_HINT_LIFT: f32 = 18.0;
+const PAGE_CANVAS: &str = "glcanvas";
+
+pub enum Start {
+    Landing,
+    File,
+    Embed { canvas: String },
+}
+
+impl Start {
+    #[cfg(target_arch = "wasm32")]
+    pub fn detect() -> Start {
+        crate::web::start()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn detect() -> Start {
+        Start::Landing
+    }
+
+    pub fn run_config(&self) -> visula::RunConfig {
+        let canvas_name = match self {
+            Start::Embed { canvas } => canvas.clone(),
+            Start::Landing | Start::File => PAGE_CANVAS.to_owned(),
+        };
+        visula::RunConfig {
+            canvas_name,
+            click_to_activate: false,
+        }
+    }
+
+    fn hosting(&self) -> Hosting {
+        match self {
+            Start::Embed { .. } => Hosting::Embed,
+            Start::Landing | Start::File => Hosting::App,
+        }
+    }
+}
 
 pub struct Neuronify {
     tapped_background: bool,
-    pub landing: Option<LandingScreen>,
+    landing: Option<LandingScreen>,
     about: Option<AboutScreen>,
     report: Option<ReportDialog>,
     version: &'static str,
@@ -73,6 +110,7 @@ pub struct Neuronify {
     hitboxes: bool,
     touch_reach: f64,
     feedback: Feedback,
+    hosting: Hosting,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -286,6 +324,7 @@ impl Neuronify {
         application: &mut visula::Application,
         version: &'static str,
         build: Build,
+        start: &Start,
     ) -> Neuronify {
         #[cfg(not(target_arch = "wasm32"))]
         crate::window::name(&application.window);
@@ -299,10 +338,20 @@ impl Neuronify {
             .expect("the shaders and font built into Neuronify should compile");
 
         let opened = file_from_command_line();
+        let hosting = start.hosting();
+        let landing = match start {
+            Start::Landing if !matches!(opened, Some(Ok(_))) => {
+                Some(LandingScreen::new(false, ExamplesShown::in_this_build()))
+            }
+            Start::Landing | Start::File | Start::Embed { .. } => None,
+        };
+        let library = match hosting {
+            Hosting::App => Library::open(),
+            Hosting::Embed => Library::default(),
+        };
         let mut neuronify = Neuronify {
             tapped_background: false,
-            landing: (!matches!(opened, Some(Ok(_))))
-                .then(|| LandingScreen::new(false, ExamplesShown::in_this_build())),
+            landing,
             about: None,
             report: None,
             version,
@@ -331,11 +380,12 @@ impl Neuronify {
             origin: None,
             saving: saving(),
             speakers: Speakers::default(),
-            library: Library::open(),
+            library,
             autosave: Autosave::copy_of(Details::named(UNTITLED), None),
             hitboxes: debug_view().as_deref() == Some("hitboxes"),
             touch_reach: input::TOUCH_REACH,
             feedback: Feedback::default(),
+            hosting,
         };
         match opened {
             Some(Ok((origin, file))) => neuronify.open_saved(origin, file),
@@ -694,6 +744,9 @@ impl Neuronify {
     }
 
     fn show_landing(&mut self) {
+        if self.hosting == Hosting::Embed {
+            return;
+        }
         self.save_edits();
         self.landing = Some(LandingScreen::new(true, ExamplesShown::in_this_build()));
     }

@@ -72,6 +72,13 @@ pub enum MenuChoice {
     Feedback,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hosting {
+    #[default]
+    App,
+    Embed,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Saving {
     Save,

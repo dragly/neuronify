@@ -42,18 +42,8 @@ pub use simulation::{run_headless, Engine, Spike};
 pub use tools::*;
 
 pub fn run(version: &'static str, build: landing::about::Build) {
-    // On the web, a page can name a file with `?file=<url>`.
-    // Neuronify then shows it the way it would look embedded on a web page,
-    // with the editor hidden until the reader presses Edit.
-    #[cfg(target_arch = "wasm32")]
-    let embedded = web::fetch_requested_file();
-    #[cfg(not(target_arch = "wasm32"))]
-    let embedded = false;
-    visula::run(move |application| {
-        let mut neuronify = Neuronify::new(application, version, build);
-        if embedded {
-            neuronify.landing = None;
-        }
-        neuronify
+    let start = app::Start::detect();
+    visula::run_with_config(start.run_config(), move |application| {
+        Neuronify::new(application, version, build, &start)
     });
 }
