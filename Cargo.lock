@@ -4060,7 +4060,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "visula"
 version = "0.2.1"
-source = "git+https://github.com/dragly/visula?rev=e703b977a178eceb19f2d966d3535fc09e597bb0#e703b977a178eceb19f2d966d3535fc09e597bb0"
+source = "git+https://github.com/dragly/visula?rev=0420f6cbb7659f87604e2f365a5333572c8ee91f#0420f6cbb7659f87604e2f365a5333572c8ee91f"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -4096,7 +4096,7 @@ dependencies = [
 [[package]]
 name = "visula-core"
 version = "0.2.1"
-source = "git+https://github.com/dragly/visula?rev=e703b977a178eceb19f2d966d3535fc09e597bb0#e703b977a178eceb19f2d966d3535fc09e597bb0"
+source = "git+https://github.com/dragly/visula?rev=0420f6cbb7659f87604e2f365a5333572c8ee91f#0420f6cbb7659f87604e2f365a5333572c8ee91f"
 dependencies = [
  "bytemuck",
  "glam 0.30.10",
@@ -4111,7 +4111,7 @@ dependencies = [
 [[package]]
 name = "visula-derive"
 version = "0.2.1"
-source = "git+https://github.com/dragly/visula?rev=e703b977a178eceb19f2d966d3535fc09e597bb0#e703b977a178eceb19f2d966d3535fc09e597bb0"
+source = "git+https://github.com/dragly/visula?rev=0420f6cbb7659f87604e2f365a5333572c8ee91f#0420f6cbb7659f87604e2f365a5333572c8ee91f"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

@@ -235,6 +235,8 @@ The landing previews step their own worlds the same way.
 Neither clock steps the scene while something hides it:
 the landing screen, About, a share sheet,
 or the window being out of view, as for an embed scrolled off the page.
+visula draws no frames while the window is out of view,
+and the frame clock leaves that time out when it shows again.
 Cables are both the electrical and the mechanical structure,
 but a cable's electrical length is fixed when it is made,
 so stretching it on screen doesn't change the model.
@@ -621,6 +623,8 @@ so the page's styles and the tile's stay apart
 `web::start` finds the canvas that is starting, marks it loading and fetches its file,
 and `Start::Embed` runs Neuronify there without the landing screen and with a library in memory.
 The first frame after the file has loaded marks the canvas running, and the tile fades out.
+Until then the embed asks for frames even out of view,
+so one that starts just below the visible part of the page is ready when it scrolls in.
 While the tool only views, `Gui` folds an embed to an Edit and a Full screen button,
 and the canvas leaves the wheel, drags and pinches to the page.
 Full screen uses the browser's fullscreen for the canvas,
