@@ -124,6 +124,10 @@ impl Gui {
         self.rail.is_shown()
     }
 
+    pub fn offers_scene(&self) -> bool {
+        self.hosting == Hosting::Embed && self.menu_open
+    }
+
     pub fn folds(&self, editor: &Editor) -> bool {
         self.hosting == Hosting::Embed && !editor.tool.edits()
     }
@@ -675,6 +679,11 @@ fn menu(
                 ScrollArea::vertical().show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
                     let app = hosting == Hosting::App;
+                    if hosting == Hosting::Embed {
+                        let open = icon_row(ui, chrome, Icon::NewTab, "Open in Neuronify");
+                        links::open_scene_on_click(&open);
+                        opened_link = open.clicked();
+                    }
                     if app && icon_row(ui, chrome, Icon::Folder, "Open…").clicked() {
                         picked = Some(MenuChoice::Open);
                     }
@@ -699,7 +708,7 @@ fn menu(
                     }
                     let support = icon_row(ui, chrome, Icon::Heart, "Support Neuronify");
                     links::open_on_click(&support, links::SUPPORT);
-                    opened_link = support.clicked();
+                    opened_link |= support.clicked();
                     separator(ui, chrome);
                     heading(ui, chrome, "View", 8.0);
                     labelled_row(ui, chrome, "Theme", |ui| {

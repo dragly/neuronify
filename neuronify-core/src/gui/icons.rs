@@ -71,6 +71,7 @@ pub enum Icon {
     Feedback,
     Expand,
     Shrink,
+    NewTab,
 }
 
 fn frame_corners(
@@ -171,6 +172,27 @@ pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
         }
         Icon::Expand => frame_corners(painter, &at, stroke, FRAME_OUTER, -FRAME_ARM),
         Icon::Shrink => frame_corners(painter, &at, stroke, FRAME_INNER, FRAME_ARM),
+        Icon::NewTab => {
+            painter.add(Shape::line(
+                vec![
+                    at(vec2(10.5, 5.5)),
+                    at(vec2(5.5, 5.5)),
+                    at(vec2(5.5, 18.5)),
+                    at(vec2(18.5, 18.5)),
+                    at(vec2(18.5, 13.5)),
+                ],
+                stroke,
+            ));
+            painter.line_segment([at(vec2(11.5, 12.5)), at(vec2(19.0, 5.0))], stroke);
+            painter.add(Shape::line(
+                vec![
+                    at(vec2(13.5, 5.0)),
+                    at(vec2(19.0, 5.0)),
+                    at(vec2(19.0, 10.5)),
+                ],
+                stroke,
+            ));
+        }
         Icon::Info => {
             painter.circle_stroke(at(vec2(12.0, 12.0)), 8.5 * scale, stroke);
             painter.circle_filled(at(vec2(12.0, 8.0)), 1.2 * scale, color);
