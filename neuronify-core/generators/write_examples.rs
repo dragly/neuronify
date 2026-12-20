@@ -403,7 +403,9 @@ pub fn bursting() -> World {
     sheet.voltmeter(bursting, 10.5, up, 13.5, 5.0);
     sheet.text(
         "The first spike switches on a current inside the neuron. \
-         It keeps the neuron firing until it drains away a moment later.",
+         It keeps the neuron firing until it fades a moment later. \
+         Press again right away and the burst is shorter, \
+         since the current needs a while to recover.",
     );
     sheet.world
 }
