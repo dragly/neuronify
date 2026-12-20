@@ -84,7 +84,9 @@ pub fn copy_edited(entity: EntityRef) -> EntityBuilder {
             | ComponentId::ConnectionMode
             | ComponentId::ConnectionDirection
             | ComponentId::Script
-            | ComponentId::LingeringConductance => continue,
+            | ComponentId::LingeringConductance
+            | ComponentId::CalciumPlateau
+            | ComponentId::LowThresholdCalcium => continue,
         };
         copy(entity, &mut edited);
     }

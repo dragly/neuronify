@@ -1,0 +1,14 @@
+seconds = 10.0
+runs = ["alone", "sensor 1", "sensor 2"]
+
+[elements]
+"current source" = 1
+note = 3
+synapse = 3
+"thalamic neuron" = 2
+"touch sensor" = 2
+voltmeter = 2
+
+[spikes]
+"1 Resting" = [0, 5, 0]
+"2 Held up" = [0, 0, 1]

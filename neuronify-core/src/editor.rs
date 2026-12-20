@@ -210,6 +210,13 @@ impl Editor {
         }
     }
 
+    pub fn set_morphology(&mut self, morphology: Morphology) {
+        self.morphology = morphology;
+        if !self.tool.offered(morphology) {
+            self.tool = Tool::Place(Element::ExcitatoryNeuron);
+        }
+    }
+
     pub fn set_connection_mode(&mut self, world: &mut World, mode: ConnectionMode) {
         if mode != ConnectionMode::of(world) {
             mode.set_in(world);

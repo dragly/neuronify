@@ -26,6 +26,8 @@ pub const CONDUCTANCES: RangeInclusive<Microsiemens> = Microsiemens(0.0)..=Micro
 pub const BURST_CURRENTS: RangeInclusive<Nanoamperes> = Nanoamperes(0.0)..=Nanoamperes(1000.0);
 pub const BURST_DRAINS: RangeInclusive<NanoamperesPerMillisecond> =
     NanoamperesPerMillisecond(0.0)..=NanoamperesPerMillisecond(1000.0);
+pub const CALCIUM_TIME_CONSTANTS: RangeInclusive<Milliseconds> =
+    Milliseconds(0.01)..=Milliseconds(100_000.0);
 pub const SYNAPSE_CURRENTS: RangeInclusive<Nanoamperes> =
     Nanoamperes(-1000.0)..=Nanoamperes(1000.0);
 pub const SYNAPSE_TIME_CONSTANTS: RangeInclusive<Milliseconds> =
@@ -106,6 +108,51 @@ pub fn bound(world: &mut World) {
         within(&mut burst.peak, BURST_CURRENTS, default.peak);
         within(&mut burst.drain, BURST_DRAINS, default.drain);
         within(&mut burst.boost, BURST_CURRENTS, Nanoamperes::ZERO);
+    }
+    for plateau in world.query_mut::<&mut CalciumPlateau>() {
+        let default = CalciumPlateau::default();
+        within(&mut plateau.peak, BURST_CURRENTS, default.peak);
+        within(&mut plateau.decay, CALCIUM_TIME_CONSTANTS, default.decay);
+        within(
+            &mut plateau.recovery,
+            CALCIUM_TIME_CONSTANTS,
+            default.recovery,
+        );
+        within(&mut plateau.current, BURST_CURRENTS, Nanoamperes::ZERO);
+        within(&mut plateau.available, GATES, default.available);
+        within(&mut plateau.potassium, ADAPTATIONS, default.potassium);
+        within(
+            &mut plateau.potassium_decay,
+            CALCIUM_TIME_CONSTANTS,
+            default.potassium_decay,
+        );
+        within(
+            &mut plateau.potassium_reversal,
+            POTENTIALS,
+            default.potassium_reversal,
+        );
+        within(
+            &mut plateau.potassium_open,
+            CONDUCTANCES,
+            Microsiemens::ZERO,
+        );
+    }
+    for calcium in world.query_mut::<&mut LowThresholdCalcium>() {
+        let default = LowThresholdCalcium::default();
+        within(&mut calcium.conductance, ADAPTATIONS, default.conductance);
+        within(&mut calcium.reversal, POTENTIALS, default.reversal);
+        within(&mut calcium.threshold, POTENTIALS, default.threshold);
+        within(
+            &mut calcium.inactivation,
+            CALCIUM_TIME_CONSTANTS,
+            default.inactivation,
+        );
+        within(
+            &mut calcium.recovery,
+            CALCIUM_TIME_CONSTANTS,
+            default.recovery,
+        );
+        within(&mut calcium.available, GATES, default.available);
     }
     for synapse in world.query_mut::<&mut CurrentSynapse>() {
         let default = CurrentSynapse::default();
@@ -418,6 +465,34 @@ mod tests {
             *loaded.get::<&CompartmentSoma>(branched).unwrap(),
             CompartmentSoma::default()
         );
+    }
+
+    #[test]
+    fn crafted_calcium_currents_load_inside_the_bounds() {
+        let mut world = World::new();
+        let bursting = Element::BurstNeuron.spawn(&mut world, Vec3::ZERO);
+        let thalamic = Element::ThalamicNeuron.spawn(&mut world, Vec3::X * 10.0);
+        {
+            let mut plateau = world.get::<&mut CalciumPlateau>(bursting).unwrap();
+            plateau.decay = Milliseconds(-20.0);
+            plateau.available = f64::NAN;
+            plateau.potassium_open = Microsiemens(f64::INFINITY);
+        }
+        {
+            let mut calcium = world.get::<&mut LowThresholdCalcium>(thalamic).unwrap();
+            calcium.recovery = Milliseconds::ZERO;
+            calcium.available = 3.0;
+        }
+
+        let loaded = load(&saved(&world)).unwrap().world;
+
+        let plateau = loaded.get::<&CalciumPlateau>(bursting).unwrap();
+        assert_eq!(plateau.decay, *CALCIUM_TIME_CONSTANTS.start());
+        assert_eq!(plateau.available, CalciumPlateau::default().available);
+        assert_eq!(plateau.potassium_open, *CONDUCTANCES.end());
+        let calcium = loaded.get::<&LowThresholdCalcium>(thalamic).unwrap();
+        assert_eq!(calcium.recovery, *CALCIUM_TIME_CONSTANTS.start());
+        assert_eq!(calcium.available, 1.0);
     }
 
     #[test]

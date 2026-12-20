@@ -433,6 +433,66 @@ fn the_neurons_flyout_chooses_between_point_and_compartmental_neurons() {
     assert_eq!(harness.editor.morphology, Morphology::Point);
 }
 
+#[test]
+fn the_neurons_flyout_keeps_the_older_bursting_neuron_folded_under_deprecated() {
+    let mut harness = Harness::new(true);
+    harness.click_text("Neurons");
+    assert!(harness.shows("Bursting neuron"));
+    assert!(!harness.shows("Older bursting neuron"));
+    harness.click_text("DEPRECATED");
+    let thalamic = harness.text_position("Thalamic neuron").unwrap();
+    let older = harness.text_position("Older bursting neuron").unwrap();
+    assert!(thalamic.y < older.y);
+    harness.click_text("Older bursting neuron");
+    assert_eq!(
+        harness.editor.tool,
+        Tool::Place(Element::DeprecatedBurstNeuron)
+    );
+}
+
+#[test]
+fn compartmental_neurons_leave_out_the_bursting_and_thalamic_neurons() {
+    let mut harness = Harness::new(true);
+    harness.click_text("Neurons");
+    harness.click_text("Thalamic neuron");
+    assert_eq!(harness.editor.tool, Tool::Place(Element::ThalamicNeuron));
+    harness.click_text("Neurons");
+    harness.click_text("Compartmental neurons");
+    assert_eq!(harness.editor.tool, Tool::Place(Element::ExcitatoryNeuron));
+    assert!(!harness.shows("Bursting neuron"));
+    assert!(!harness.shows("Thalamic neuron"));
+    harness.click_text("DEPRECATED");
+    assert!(harness.shows("Older bursting neuron"));
+    harness.click_text("Point neurons");
+    assert!(harness.shows("Bursting neuron"));
+    assert!(harness.shows("Thalamic neuron"));
+}
+
+#[test]
+fn the_add_sheet_keeps_the_older_bursting_neuron_folded_under_deprecated_at_the_bottom() {
+    let mut harness = Harness::phone(false, World::new(), None);
+    harness.click_text("Add");
+    assert!(harness.shows("Thalamic neuron"));
+    assert!(!harness.shows("Older bursting neuron"));
+    harness.scroll_to_the_end_at(harness.text_position("Thalamic neuron").unwrap());
+    let deprecated = harness.text_position("DEPRECATED").unwrap();
+    harness.frame(vec![Event::PointerMoved(deprecated)]);
+    harness.click(deprecated);
+    harness.frame(vec![]);
+    let note = harness
+        .text_position(Tool::Place(Element::Note).name())
+        .unwrap();
+    let older = harness.text_rect("Older bursting neuron").unwrap();
+    assert!(note.y < older.center().y);
+    assert!(older.bottom() < harness.text_rect("Add").unwrap().top());
+    harness.frame(vec![Event::PointerMoved(older.center())]);
+    harness.click(older.center());
+    assert_eq!(
+        harness.editor.tool,
+        Tool::Place(Element::DeprecatedBurstNeuron)
+    );
+}
+
 fn stroke_button(harness: &mut Harness) -> Option<Rect> {
     for _ in 0..3 {
         harness.frame(vec![]);
@@ -1419,6 +1479,30 @@ fn letters_choose_tools_and_step_through_a_group() {
 }
 
 #[test]
+fn stepping_through_the_neurons_skips_what_compartmental_neurons_leave_out() {
+    let mut harness = Harness::new(true);
+    harness.editor.set_morphology(Morphology::Compartmental);
+    let mut stepped = Vec::new();
+    for _ in 0..4 {
+        harness.press(Modifiers::NONE, Key::N);
+        stepped.push(harness.editor.tool);
+    }
+    assert_eq!(
+        stepped,
+        [
+            Element::ExcitatoryNeuron,
+            Element::InhibitoryNeuron,
+            Element::AdaptiveNeuron,
+            Element::ExcitatoryNeuron,
+        ]
+        .map(Tool::Place)
+    );
+    harness.editor.tool = Tool::Place(Element::DeprecatedBurstNeuron);
+    harness.press(Modifiers::NONE, Key::N);
+    assert_eq!(harness.editor.tool, Tool::Place(Element::ExcitatoryNeuron));
+}
+
+#[test]
 fn tool_letters_are_left_to_the_text_of_a_note() {
     let mut world = World::new();
     let note = Element::Note.spawn(&mut world, Vec3::ZERO);
@@ -1905,11 +1989,13 @@ fn a_visual_input_stops_at_zero_speed_and_takes_a_phase_set_by_hand() {
 
 #[test]
 fn no_text_in_the_inspector_is_covered_by_other_text_or_controls() {
-    let spawners: [fn(&mut World) -> Entity; 16] = [
+    let spawners: [fn(&mut World) -> Entity; 18] = [
         |world| Element::ExcitatoryNeuron.spawn(world, Vec3::ZERO),
         |world| Element::InhibitoryNeuron.spawn(world, Vec3::ZERO),
         |world| Element::AdaptiveNeuron.spawn(world, Vec3::ZERO),
         |world| Element::BurstNeuron.spawn(world, Vec3::ZERO),
+        |world| Element::ThalamicNeuron.spawn(world, Vec3::ZERO),
+        |world| Element::DeprecatedBurstNeuron.spawn(world, Vec3::ZERO),
         |world| Stimulus::CurrentSource.spawn(world, Vec3::ZERO),
         |world| Stimulus::AlternatingCurrentSource.spawn(world, Vec3::ZERO),
         |world| Stimulus::TouchSensor.spawn(world, Vec3::ZERO),

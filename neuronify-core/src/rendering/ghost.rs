@@ -110,6 +110,8 @@ impl Ghost {
             Element::ExcitatoryNeuron
             | Element::AdaptiveNeuron
             | Element::BurstNeuron
+            | Element::ThalamicNeuron
+            | Element::DeprecatedBurstNeuron
             | Element::Stimulus(_)
             | Element::Note => NeuronType::Excitatory,
         };

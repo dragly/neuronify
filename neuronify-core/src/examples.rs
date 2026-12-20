@@ -180,6 +180,13 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 vetting: Vetting::Vetted,
             },
             Example {
+                name: "Thalamic neuron",
+                description: "The same small push makes this neuron burst at rest \
+                    and fire once when it is held up.",
+                contents: saved!("thalamic_neuron.neuronify"),
+                vetting: Vetting::Unvetted,
+            },
+            Example {
                 name: "Firing threshold",
                 description: "A steady current makes a neuron fire only when it is strong enough, \
                     and faster the stronger it gets.",

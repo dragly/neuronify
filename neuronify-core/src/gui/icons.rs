@@ -5,7 +5,9 @@ use egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, 
 use glam::Vec3;
 
 use crate::elements::Element;
-use crate::rendering::colors::{adaptation_gauge_color, burst_gauge_color, paler, terminal_color};
+use crate::rendering::colors::{
+    adaptation_gauge_color, burst_gauge_color, calcium_gauge_color, paler, terminal_color,
+};
 use crate::rendering::Theme;
 use crate::tools::{ConnectionMode, Morphology, Tool};
 
@@ -610,7 +612,10 @@ pub fn paint_tool(
             linear(palette.inhibitory),
         ),
         Tool::Place(Element::AdaptiveNeuron) => gauged_neuron(adaptation_gauge_color()),
-        Tool::Place(Element::BurstNeuron) => gauged_neuron(burst_gauge_color()),
+        Tool::Place(Element::BurstNeuron | Element::DeprecatedBurstNeuron) => {
+            gauged_neuron(burst_gauge_color())
+        }
+        Tool::Place(Element::ThalamicNeuron) => gauged_neuron(calcium_gauge_color()),
         Tool::Place(Element::Stimulus(stimulus)) => stimulus.icon(&Glyph {
             painter,
             chrome,

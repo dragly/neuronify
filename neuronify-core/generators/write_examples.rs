@@ -18,9 +18,9 @@ use neuronify_core::stimuli::regular_spike_generator::RegularSpikeGenerator;
 use neuronify_core::stimuli::visual_input::{spawn_picture_wire, Pattern, VisualInput};
 use neuronify_core::stimuli::{CurrentClamp, Stimulus};
 use neuronify_core::{
-    AdaptationCurrent, Connection, CurrentSynapse, Hertz, Label, LeakyNeuron, MeterSize,
-    Microsiemens, Milliseconds, Millivolts, Nanoamperes, NeuronDisplay, NeuronType, NodeState,
-    Position, Preparation, Setting, SEGMENT_LENGTH,
+    AdaptationCurrent, Connection, CurrentSynapse, Hertz, Label, LeakCurrent, LeakyNeuron,
+    LowThresholdCalcium, MeterSize, Microsiemens, Milliseconds, Millivolts, Nanoamperes,
+    NeuronDisplay, NeuronType, NodeState, Position, Preparation, Setting, SEGMENT_LENGTH,
 };
 
 const CURRENT_DRAWN_AT_FULL_STRENGTH: Nanoamperes = Nanoamperes(6.0);
@@ -84,6 +84,15 @@ impl Sheet {
             .expect("neurons and generators spawn with a NeuronType") = NeuronType::Inhibitory;
     }
 
+    fn slow_inhibition(&mut self, from: Entity, to: Entity) -> Entity {
+        let synapse = self.lasting_inhibition(from, to);
+        self.world
+            .get::<&mut CurrentSynapse>(synapse)
+            .expect("synapses spawn with a CurrentSynapse")
+            .tau = Milliseconds(50.0);
+        synapse
+    }
+
     fn lasting_inhibition(&mut self, from: Entity, to: Entity) -> Entity {
         let synapse = self.synapse(from, to, Nanoamperes(3.0));
         let mut current = self
@@ -124,6 +133,28 @@ impl Sheet {
             .current_output = current;
         self.connect(source, to);
         source
+    }
+
+    fn hold_up(&mut self, neuron: Entity, current: Nanoamperes) {
+        let held = {
+            let leaky = self
+                .world
+                .get::<&LeakyNeuron>(neuron)
+                .expect("neurons spawn with a LeakyNeuron");
+            let leak = self
+                .world
+                .get::<&LeakCurrent>(neuron)
+                .expect("neurons spawn with a LeakCurrent");
+            leaky.resting_potential + leak.resistance * current
+        };
+        self.world
+            .get::<&mut NodeState>(neuron)
+            .expect("neurons spawn with a NodeState")
+            .voltage = held;
+        self.world
+            .get::<&mut LowThresholdCalcium>(neuron)
+            .expect("thalamic neurons spawn with a LowThresholdCalcium")
+            .available = 0.0;
     }
 
     fn refractory_period(&mut self, neuron: Entity, period: Milliseconds) {
@@ -377,6 +408,41 @@ pub fn bursting() -> World {
     sheet.world
 }
 
+pub fn thalamic_neuron() -> World {
+    let mut sheet = Sheet::new();
+    sheet.text(
+        "This thalamic neuron is at rest. \
+         Press its touch sensor: a small push sets off a burst of spikes.",
+    );
+    let up = sheet.row(5.0);
+    let sensor = sheet.add(Element::Stimulus(Stimulus::TouchSensor), 1.5, up);
+    let resting = sheet.add(Element::ThalamicNeuron, 7.0, up);
+    sheet.label(resting, "Resting");
+    sheet.synapse(sensor, resting, PRESS);
+    sheet.voltmeter(resting, 10.5, up, 13.5, 5.0);
+    sheet.text(
+        "The same kind of neuron, held up by a weak current. \
+         Press its sensor: the same push now fires a single spike.",
+    );
+    let held_up = sheet.row(9.0) - 2.0;
+    let sensor = sheet.add(Element::Stimulus(Stimulus::TouchSensor), 1.5, held_up);
+    let held = sheet.add(Element::ThalamicNeuron, 7.0, held_up);
+    sheet.label(held, "Held up");
+    sheet.synapse(sensor, held, PRESS);
+    sheet.current(held, HOLDING_CURRENT, 7.0, held_up + 5.0);
+    sheet.voltmeter(held, 10.5, held_up, 13.5, 5.0);
+    sheet.hold_up(held, HOLDING_CURRENT);
+    sheet.text(
+        "Calcium channels carry the burst. Holding the neuron up closes them, \
+         and they only open again after a rest at a low voltage. \
+         The thalamus fires in both ways, with more bursts during sleep.",
+    );
+    sheet.world
+}
+
+const HOLDING_CURRENT: Nanoamperes = Nanoamperes(0.12);
+const PRESS: Nanoamperes = Nanoamperes(1.2);
+
 pub fn firing_threshold() -> World {
     let mut sheet = Sheet::new();
     sheet.text("Each neuron gets a steady current from its source, the weakest at the top.");
@@ -594,7 +660,7 @@ pub fn disinhibition() -> World {
     sheet.current(brake, Nanoamperes(0.3), 14.0, up + 6.0);
     sheet.current(output, Nanoamperes(0.3), 20.5, up + 6.0);
     sheet.connect(sensor, release);
-    sheet.lasting_inhibition(release, brake);
+    sheet.slow_inhibition(release, brake);
     sheet.lasting_inhibition(brake, output);
     let below = sheet.row(5.0);
     sheet.voltmeter(output, 2.5, below, 16.0, 5.0);
@@ -752,6 +818,7 @@ pub fn sheets() -> Vec<(&'static str, World)> {
     vec![
         ("adaptation.neuronify", adaptation()),
         ("bursting.neuronify", bursting()),
+        ("thalamic_neuron.neuronify", thalamic_neuron()),
         ("firing_threshold.neuronify", firing_threshold()),
         ("refractory_period.neuronify", refractory_period()),
         ("body_temperature.neuronify", body_temperature()),

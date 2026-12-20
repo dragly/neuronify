@@ -179,6 +179,60 @@ impl Default for BurstCurrent {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct CalciumPlateau {
+    pub peak: Nanoamperes,
+    pub decay: Milliseconds,
+    pub recovery: Milliseconds,
+    pub current: Nanoamperes,
+    pub available: f64,
+    pub potassium: Microsiemens,
+    pub potassium_decay: Milliseconds,
+    pub potassium_reversal: Millivolts,
+    pub potassium_open: Microsiemens,
+}
+
+impl Default for CalciumPlateau {
+    fn default() -> Self {
+        Self {
+            peak: Nanoamperes(3.0),
+            decay: Milliseconds(20.0),
+            recovery: Milliseconds(150.0),
+            current: Nanoamperes::ZERO,
+            available: 1.0,
+            potassium: Microsiemens(0.003),
+            potassium_decay: Milliseconds(150.0),
+            potassium_reversal: Millivolts(-90.0),
+            potassium_open: Microsiemens::ZERO,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct LowThresholdCalcium {
+    pub conductance: Microsiemens,
+    pub reversal: Millivolts,
+    pub threshold: Millivolts,
+    pub inactivation: Milliseconds,
+    pub recovery: Milliseconds,
+    pub available: f64,
+}
+
+impl Default for LowThresholdCalcium {
+    fn default() -> Self {
+        Self {
+            conductance: Microsiemens(0.005),
+            reversal: Millivolts(120.0),
+            threshold: Millivolts(-65.0),
+            inactivation: Milliseconds(20.0),
+            recovery: Milliseconds(100.0),
+            available: 1.0,
+        }
+    }
+}
+
+pub const THALAMIC_RESET: Millivolts = Millivolts(-60.0);
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CurrentSynapse {
     pub tau: Milliseconds,

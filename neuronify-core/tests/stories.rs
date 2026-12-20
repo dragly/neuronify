@@ -19,9 +19,9 @@ use neuronify_core::stimuli::touch_sensor::TouchSensor;
 use neuronify_core::stimuli::visual_input::VisualInput;
 use neuronify_core::stimuli::CurrentClamp;
 use neuronify_core::{
-    neuron_type, AdaptationCurrent, BurstCurrent, Compartment, ConductanceSynapse, CurrentSynapse,
-    Dendrite, Label, LeakyNeuron, NeuronType, Position, Seconds, DEFAULT_SPEED,
-    SIMULATION_STEPS_PER_SECOND,
+    neuron_type, AdaptationCurrent, BurstCurrent, CalciumPlateau, Compartment, ConductanceSynapse,
+    CurrentSynapse, Dendrite, Label, LeakyNeuron, LowThresholdCalcium, NeuronType, Position,
+    Seconds, DEFAULT_SPEED, SIMULATION_STEPS_PER_SECOND,
 };
 use serde::{Deserialize, Serialize};
 
@@ -100,8 +100,12 @@ fn element(world: &World, entity: Entity) -> Option<&'static str> {
     Some(if world.get::<&LeakyNeuron>(entity).is_ok() {
         if world.get::<&AdaptationCurrent>(entity).is_ok() {
             "adaptive neuron"
-        } else if world.get::<&BurstCurrent>(entity).is_ok() {
+        } else if world.get::<&BurstCurrent>(entity).is_ok()
+            || world.get::<&CalciumPlateau>(entity).is_ok()
+        {
             "burst neuron"
+        } else if world.get::<&LowThresholdCalcium>(entity).is_ok() {
+            "thalamic neuron"
         } else if neuron_type(world, entity) == NeuronType::Inhibitory {
             "inhibitory neuron"
         } else {
