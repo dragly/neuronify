@@ -462,6 +462,17 @@ impl Neuronify {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn offer_scene(&mut self) {
+        if !self.gui.offers_scene() {
+            return;
+        }
+        match self.saved() {
+            Ok(bytes) => crate::web::offer_scene(&bytes),
+            Err(error) => log::error!("Could not offer the scene: {error}"),
+        }
+    }
+
     fn tap(&mut self, application: &visula::Application) {
         let answered = self.answer_tap(application);
         if self.editing() {
@@ -916,6 +927,7 @@ impl visula::Simulation for Neuronify {
                 let (opening, origin) = match file.source {
                     crate::web::Source::Picked => (Opening::Import, None),
                     crate::web::Source::Fetched { url } => (Opening::Copy, url),
+                    crate::web::Source::Address => (Opening::Import, None),
                 };
                 self.open_file(&file.name, &file.bytes, opening)?;
                 self.origin = origin;
@@ -1155,6 +1167,8 @@ impl visula::Simulation for Neuronify {
             true => None,
             false => self.gui.show(context, controls),
         };
+        #[cfg(target_arch = "wasm32")]
+        self.offer_scene();
         if self.speed != speed {
             self.editor.mark_settings_changed();
         }

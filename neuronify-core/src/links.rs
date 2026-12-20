@@ -15,6 +15,14 @@ pub fn open_on_click(response: &Response, url: &str) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub fn open_scene_on_click(_response: &Response) {}
+
+#[cfg(target_arch = "wasm32")]
+pub fn open_scene_on_click(response: &Response) {
+    crate::web::open_scene_on_pointer_up(response);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> =
         const { std::cell::RefCell::new(None) };
