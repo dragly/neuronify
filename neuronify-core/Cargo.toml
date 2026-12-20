@@ -47,6 +47,7 @@ web-sys = { version = "0.3.69", features = [
     "BaseAudioContext",
     "Blob",
     "Clipboard",
+    "CssStyleDeclaration",
     "Document",
     "DomException",
     "DomRect",
