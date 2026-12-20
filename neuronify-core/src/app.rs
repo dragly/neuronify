@@ -44,6 +44,12 @@ pub enum Scrolling {
     Page,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Visibility {
+    Visible,
+    Occluded,
+}
+
 pub enum Start {
     Landing,
     File,
@@ -117,6 +123,7 @@ pub struct Neuronify {
     touch_reach: f64,
     feedback: Feedback,
     hosting: Hosting,
+    visibility: Visibility,
     #[cfg(target_arch = "wasm32")]
     applied_scrolling: Option<Scrolling>,
 }
@@ -394,6 +401,7 @@ impl Neuronify {
             touch_reach: input::TOUCH_REACH,
             feedback: Feedback::default(),
             hosting,
+            visibility: Visibility::Visible,
             #[cfg(target_arch = "wasm32")]
             applied_scrolling: None,
         };
@@ -994,7 +1002,10 @@ impl visula::Simulation for Neuronify {
         for position in self.editor.take_presses() {
             simulation::fire_nearby(&mut self.world, &mut self.engine, position);
         }
-        let shown = self.landing.is_none() && self.about.is_none() && !sharing();
+        let shown = self.landing.is_none()
+            && self.about.is_none()
+            && !sharing()
+            && self.visibility == Visibility::Visible;
         if self.running && shown {
             let start = self.time;
             simulation::step_simulation(
@@ -1348,6 +1359,15 @@ impl visula::Simulation for Neuronify {
                 event: WindowEvent::MouseWheel { delta, .. },
                 ..
             } if self.scrolling() == Scrolling::Scene => camera::scroll(application, delta),
+            Event::WindowEvent {
+                event: WindowEvent::Occluded(occluded),
+                ..
+            } => {
+                self.visibility = match occluded {
+                    true => Visibility::Occluded,
+                    false => Visibility::Visible,
+                };
+            }
             _ => {}
         }
     }
