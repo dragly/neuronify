@@ -10,6 +10,7 @@ pub mod examples;
 pub mod feedback;
 pub mod fire_hint;
 pub mod frame_clock;
+pub mod full_screen;
 pub mod gui;
 pub mod inertia;
 pub mod input;

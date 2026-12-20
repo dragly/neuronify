@@ -38,6 +38,12 @@ const HITBOX_TILE: f32 = 32.0;
 const FIRE_HINT_LIFT: f32 = 18.0;
 const PAGE_CANVAS: &str = "glcanvas";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scrolling {
+    Scene,
+    Page,
+}
+
 pub enum Start {
     Landing,
     File,
@@ -111,6 +117,8 @@ pub struct Neuronify {
     touch_reach: f64,
     feedback: Feedback,
     hosting: Hosting,
+    #[cfg(target_arch = "wasm32")]
+    applied_scrolling: Option<Scrolling>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -357,7 +365,7 @@ impl Neuronify {
             version,
             build,
             editor: Editor::default(),
-            gui: Gui::default(),
+            gui: Gui::new(hosting),
             theme,
             frame_scene_requested: false,
             world: hecs::World::new(),
@@ -386,6 +394,8 @@ impl Neuronify {
             touch_reach: input::TOUCH_REACH,
             feedback: Feedback::default(),
             hosting,
+            #[cfg(target_arch = "wasm32")]
+            applied_scrolling: None,
         };
         match opened {
             Some(Ok((origin, file))) => neuronify.open_saved(origin, file),
@@ -431,6 +441,25 @@ impl Neuronify {
 
     fn editing(&self) -> bool {
         self.editor.tool.edits()
+    }
+
+    fn scrolling(&self) -> Scrolling {
+        match self.gui.folds(&self.editor) && !crate::full_screen::is_on() {
+            true => Scrolling::Page,
+            false => Scrolling::Scene,
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn apply_scrolling(&mut self, application: &visula::Application) {
+        if self.hosting == Hosting::App {
+            return;
+        }
+        let scrolling = self.scrolling();
+        if self.applied_scrolling != Some(scrolling) {
+            crate::web::set_scrolling(&application.window, scrolling);
+            self.applied_scrolling = Some(scrolling);
+        }
     }
 
     fn tap(&mut self, application: &visula::Application) {
@@ -907,6 +936,8 @@ impl visula::Simulation for Neuronify {
         }
         #[cfg(target_arch = "wasm32")]
         crate::web::hide_loading_screen_when_ready();
+        #[cfg(target_arch = "wasm32")]
+        self.apply_scrolling(application);
         let reach = self.touch_reach * application.window.scale_factor();
         self.editor.touch_reach = camera::ground_length(application, reach);
         self.library.poll();
@@ -992,7 +1023,7 @@ impl visula::Simulation for Neuronify {
                     application.config.height as f32,
                 ) / pixels_per_point,
             );
-            let free = gui::canvas_area(screen, self.gui.rail_shown());
+            let free = self.gui.canvas_area(screen, &self.editor);
             let free = egui::Rect::from_min_max(
                 (free.min.to_vec2() * pixels_per_point).to_pos2(),
                 (free.max.to_vec2() * pixels_per_point).to_pos2(),
@@ -1302,7 +1333,7 @@ impl visula::Simulation for Neuronify {
             Event::WindowEvent {
                 event: WindowEvent::MouseWheel { delta, .. },
                 ..
-            } => camera::scroll(application, delta),
+            } if self.scrolling() == Scrolling::Scene => camera::scroll(application, delta),
             _ => {}
         }
     }

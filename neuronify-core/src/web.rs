@@ -20,7 +20,7 @@ use web_sys::{
     HtmlElement, HtmlInputElement, HtmlTextAreaElement, Response, ShareData, Url,
 };
 
-use crate::app::Start;
+use crate::app::{Scrolling, Start};
 
 const REVOKE_DELAY_MS: i32 = 10_000;
 const TICK_MS: u32 = 10;
@@ -30,6 +30,8 @@ const SHARED_TYPE: &str = "application/octet-stream";
 const EMBEDDED_KEYBOARD: f32 = 0.5;
 const STARTING_CANVAS: &str = "canvas[data-neuronify-state=starting]";
 const EMBEDDED_FILE: &str = "data-neuronify";
+const FILLED_WINDOW_STYLE: &str = "position: fixed; inset: 0; width: 100%; height: 100%; \
+    margin: 0; border: 0; border-radius: 0; z-index: 2147483647;";
 const KEYBOARD_STYLE: &str = "left: 0; top: 0; opacity: 0; \
     pointer-events: none; border: 0; padding: 0; margin: 0; resize: none; overflow: hidden; \
     font-size: 16px;";
@@ -38,6 +40,7 @@ const KEYBOARD_STYLE: &str = "left: 0; top: 0; opacity: 0; \
 enum Release {
     Open(String),
     Copy(String),
+    FullScreen,
 }
 
 impl Release {
@@ -45,8 +48,14 @@ impl Release {
         match self {
             Release::Open(url) => open_in_new_tab(url),
             Release::Copy(text) => copy(text),
+            Release::FullScreen => toggle_full_screen(),
         }
     }
+}
+
+struct Filling {
+    style: String,
+    scroll: (f64, f64),
 }
 
 struct Pressed {
@@ -129,6 +138,7 @@ thread_local! {
     static SHARING: Cell<bool> = const { Cell::new(false) };
     static SHARE_FAILURE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
     static EMBEDDED_CANVAS: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
+    static FILLING: RefCell<Option<Filling>> = const { RefCell::new(None) };
 }
 
 pub fn start() -> Start {
@@ -344,6 +354,78 @@ pub fn copy_on_pointer_up(response: &egui::Response, text: &str) {
 
 pub fn take_copy_failure() -> bool {
     COPY_FAILED.replace(false)
+}
+
+pub fn toggle_full_screen_on_pointer_up(response: &egui::Response) {
+    act_on_pointer_up(response, Release::FullScreen);
+}
+
+pub fn is_full_screen() -> bool {
+    let Some(canvas) = embedded_canvas() else {
+        return false;
+    };
+    let shown = document()
+        .ok()
+        .and_then(|document| document.fullscreen_element());
+    shown.is_some_and(|shown| *canvas == shown) || fills_window()
+}
+
+pub fn set_scrolling(window: &visula::winit::window::Window, scrolling: Scrolling) {
+    use visula::winit::platform::web::WindowExtWebSys;
+    let (prevent_default, touches) = match scrolling {
+        Scrolling::Scene => (true, "none"),
+        Scrolling::Page => (false, "manipulation"),
+    };
+    window.set_prevent_default(prevent_default);
+    let Some(canvas) = window.canvas() else {
+        return;
+    };
+    if let Err(error) = canvas.style().set_property("touch-action", touches) {
+        log::error!("Could not set which touches the canvas takes: {error:?}");
+    }
+}
+
+fn fills_window() -> bool {
+    FILLING.with_borrow(Option::is_some)
+}
+
+fn toggle_full_screen() {
+    let Some(canvas) = embedded_canvas() else {
+        return;
+    };
+    let switched = match is_full_screen() {
+        true => leave_full_screen(&canvas),
+        false => enter_full_screen(&canvas),
+    };
+    if let Err(error) = switched {
+        log::error!("Could not switch full screen: {error:?}");
+    }
+}
+
+fn enter_full_screen(canvas: &HtmlElement) -> Result<(), JsValue> {
+    let enabled = js_sys::Reflect::get(&document()?.into(), &"fullscreenEnabled".into())?;
+    if enabled.as_bool() == Some(true) {
+        return canvas.request_fullscreen();
+    }
+    let window = web_sys::window().ok_or("no global window")?;
+    let style = canvas.get_attribute("style").unwrap_or_default();
+    let scroll = (window.scroll_x()?, window.scroll_y()?);
+    canvas.set_attribute("style", &format!("{style}; {FILLED_WINDOW_STYLE}"))?;
+    FILLING.set(Some(Filling { style, scroll }));
+    Ok(())
+}
+
+fn leave_full_screen(canvas: &HtmlElement) -> Result<(), JsValue> {
+    let Some(filling) = FILLING.take() else {
+        document()?.exit_fullscreen();
+        return Ok(());
+    };
+    canvas.set_attribute("style", &filling.style)?;
+    let (x, y) = filling.scroll;
+    web_sys::window()
+        .ok_or("no global window")?
+        .scroll_to_with_x_and_y(x, y);
+    Ok(())
 }
 
 fn act_on_pointer_up(response: &egui::Response, release: Release) {

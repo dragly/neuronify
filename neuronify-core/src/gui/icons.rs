@@ -34,6 +34,15 @@ const HEART_LOBE_STEPS: usize = 24;
 const HEART_LOBE_CENTER: Vec2 = vec2(8.2, 9.2);
 const HEART_LOBE_RADIUS: f32 = 4.6;
 const HEART_TIP: Vec2 = vec2(12.0, 19.5);
+const FRAME_CORNERS: [Vec2; 4] = [
+    vec2(-1.0, -1.0),
+    vec2(1.0, -1.0),
+    vec2(1.0, 1.0),
+    vec2(-1.0, 1.0),
+];
+const FRAME_OUTER: f32 = 7.5;
+const FRAME_INNER: f32 = 2.5;
+const FRAME_ARM: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -62,6 +71,28 @@ pub enum Icon {
     Heart,
     Reverse,
     Feedback,
+    Expand,
+    Shrink,
+}
+
+fn frame_corners(
+    painter: &Painter,
+    at: &impl Fn(Vec2) -> Pos2,
+    stroke: Stroke,
+    reach: f32,
+    arm: f32,
+) {
+    for side in FRAME_CORNERS {
+        let corner = Vec2::splat(GRID / 2.0) + side * reach;
+        painter.add(Shape::line(
+            vec![
+                at(corner + vec2(0.0, side.y * arm)),
+                at(corner),
+                at(corner + vec2(side.x * arm, 0.0)),
+            ],
+            stroke,
+        ));
+    }
 }
 
 pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
@@ -140,6 +171,8 @@ pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
             painter.line_segment([at(vec2(8.0, 9.0)), at(vec2(16.0, 9.0))], stroke);
             painter.line_segment([at(vec2(8.0, 12.5)), at(vec2(13.5, 12.5))], stroke);
         }
+        Icon::Expand => frame_corners(painter, &at, stroke, FRAME_OUTER, -FRAME_ARM),
+        Icon::Shrink => frame_corners(painter, &at, stroke, FRAME_INNER, FRAME_ARM),
         Icon::Info => {
             painter.circle_stroke(at(vec2(12.0, 12.0)), 8.5 * scale, stroke);
             painter.circle_filled(at(vec2(12.0, 8.0)), 1.2 * scale, color);

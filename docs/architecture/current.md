@@ -479,7 +479,7 @@ flowchart TB
 | Layer | Modules |
 | --- | --- |
 | Shell | `app` (owns the `World`, `Engine`, time, speed, library and autosave), `web`, `frame_clock`, `audio`, `window` |
-| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `report` (with `changes` and `dialog`), `app_icon`, `third_party`, `links` |
+| Screens | `input`, `camera`, `inertia`, `gui` (rail, inspector, menu, phone sheets, rings, loupe, empty-scene hints and text fields), `feedback`, `fire_hint`, `settings`, `landing` (with About), `report` (with `changes` and `dialog`), `app_icon`, `third_party`, `links`, `full_screen` |
 | Editing | `editor` (with `targets`, `attach`, `drag` and `history`), `tools`, `tips`, `elements`, `dendrites` |
 | Simulation | `simulation` (`engine`, `model`, `mammal`, `stimulation`, `firing_rate`, `spatial`) |
 | Rendering | `rendering` (`World` to `Scene`, drawn by `SceneRenderer`) |
@@ -526,7 +526,7 @@ and a few modules reach past the arrows:
 - `stimuli`: the engine, to set receptive field rates,
   and `within`, `turned` and `elapsed` from `serialization::bounds`.
 - `simulation::model`: temperature ranges from `serialization::bounds`.
-- `landing` and `links`: `web`, and `landing` also `frame_clock`.
+- `landing`, `links` and `full_screen`: `web`, and `landing` also `frame_clock`.
 
 ### Components
 
@@ -569,7 +569,8 @@ and on each redraw it calls `update`, renders, and calls `gui` last.
 `update` does this, in order:
 
 1. ticks the clocks,
-2. on the web, opens a file the browser loaded and shows a share that failed,
+2. on the web, opens a file the browser loaded, shows a share that failed,
+   and lets an embed's canvas take the wheel and touches or leave them to the page,
 3. polls the library and autosaves edits that are due,
 4. clears the selection after a tap on the background, once a double tap is ruled out,
 5. delivers a touch press held back for a possible second finger,
@@ -612,6 +613,10 @@ but the page fetches and compiles the wasm once.
 A post-build hook writes the build's hashed file names into `embed.js`.
 `web::start` finds the canvas that is starting and fetches its file,
 and `Start::Embed` runs Neuronify there without the landing screen and with a library in memory.
+While the tool only views, `Gui` folds an embed to an Edit and a Full screen button,
+and the canvas leaves the wheel, drags and pinches to the page.
+Full screen uses the browser's fullscreen for the canvas,
+or makes the canvas fill the window where the browser has none (iPhones).
 
 ### Tests
 
