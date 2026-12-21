@@ -65,6 +65,7 @@ const REDO_Y: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::
 
 #[derive(Debug, PartialEq)]
 pub enum MenuChoice {
+    NewSimulation,
     Open,
     Save,
     Share,
@@ -693,6 +694,9 @@ fn menu(
                         let open = icon_row(ui, chrome, Icon::NewTab, "Open in Neuronify");
                         links::open_scene_on_click(&open);
                         opened_link = open.clicked();
+                    }
+                    if app && icon_row(ui, chrome, Icon::Plus, "New simulation").clicked() {
+                        picked = Some(MenuChoice::NewSimulation);
                     }
                     if app && icon_row(ui, chrome, Icon::Folder, "Open…").clicked() {
                         picked = Some(MenuChoice::Open);
