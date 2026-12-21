@@ -22,6 +22,7 @@ use super::playback::BAR_HEIGHT;
 use super::sheet::{self, Sheet, HANDLE_HEIGHT};
 use super::style::{Chrome, MARGIN, PANEL_RADIUS};
 use super::widgets::{heading, paint_flyout_marker, separator, ROW_INSET, ROW_RADIUS};
+use super::Hosting;
 
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const POPOVER_GAP: f32 = 10.0;
@@ -81,6 +82,52 @@ fn mode_hint(mode: ConnectionMode) -> &'static str {
     }
 }
 
+enum Intro {
+    Morphology,
+    Hint(&'static str),
+}
+
+struct AddSection {
+    label: &'static str,
+    intro: Option<Intro>,
+    tools: Vec<Tool>,
+}
+
+impl AddSection {
+    fn all() -> [AddSection; 4] {
+        let group = |group: ToolGroup, intro| AddSection {
+            label: group.label(),
+            intro,
+            tools: group.tools().to_vec(),
+        };
+        [
+            group(ToolGroup::Neurons, Some(Intro::Morphology)),
+            group(ToolGroup::Stimuli, Some(Intro::Hint(STIMULUS_HINT))),
+            group(ToolGroup::Connections, None),
+            AddSection {
+                label: "Measure and annotate",
+                intro: None,
+                tools: ToolGroup::Meters
+                    .tools()
+                    .iter()
+                    .copied()
+                    .chain([Tool::Place(Element::Note)])
+                    .collect(),
+            },
+        ]
+    }
+
+    fn intro(&self, ui: &mut Ui, chrome: &Chrome, theme: Theme, editor: &mut Editor, inset: f32) {
+        match self.intro {
+            Some(Intro::Morphology) => {
+                morphology_picker(ui, chrome, theme, &mut editor.morphology, inset)
+            }
+            Some(Intro::Hint(text)) => hint(ui, chrome, text, inset),
+            None => {}
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Slot {
     Tool(Tool),
@@ -124,6 +171,7 @@ pub struct BarResponse {
 
 #[derive(Default)]
 pub struct Rail {
+    hosting: Hosting,
     flyout: Option<Slot>,
     adding: bool,
     sheet: Sheet,
@@ -134,6 +182,13 @@ pub struct Rail {
 }
 
 impl Rail {
+    pub fn new(hosting: Hosting) -> Rail {
+        Rail {
+            hosting,
+            ..Default::default()
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.flyout.is_some() || self.adding
     }
@@ -279,18 +334,28 @@ impl Rail {
                                 for (index, section) in SECTIONS.into_iter().enumerate() {
                                     separator(ui, chrome);
                                     if index == ADD_SECTION {
-                                        if !self.folded && add_heading(ui, chrome).clicked() {
+                                        let folded = match self.hosting {
+                                            Hosting::App => self.folded,
+                                            Hosting::Embed => true,
+                                        };
+                                        if !folded && add_heading(ui, chrome).clicked() {
                                             self.folded = true;
                                             self.flyout =
                                                 self.flyout.filter(|&slot| slot == STIMULATION);
                                         }
-                                        if self.folded {
+                                        if folded {
                                             let response =
-                                                add_button(ui, chrome, theme, editor, false);
+                                                add_button(ui, chrome, theme, editor, self.adding);
                                             stroke_anchor = Some(response.rect);
                                             folded_add = Some(response.rect);
                                             if response.clicked() {
-                                                self.folded = false;
+                                                match self.hosting {
+                                                    Hosting::App => self.folded = false,
+                                                    Hosting::Embed => {
+                                                        self.adding = !self.adding;
+                                                        self.flyout = None;
+                                                    }
+                                                }
                                             }
                                             continue;
                                         }
@@ -350,12 +415,14 @@ impl Rail {
                                         }
                                     }
                                 }
-                                let spacing = ui.spacing().item_spacing.y;
-                                let used = ui.min_rect().height();
-                                ui.add_space(
-                                    (inner_height - used - HIDE_HEIGHT - spacing).max(0.0),
-                                );
-                                hide = hide_button(ui, chrome).clicked();
+                                if self.hosting == Hosting::App {
+                                    let spacing = ui.spacing().item_spacing.y;
+                                    let used = ui.min_rect().height();
+                                    ui.add_space(
+                                        (inner_height - used - HIDE_HEIGHT - spacing).max(0.0),
+                                    );
+                                    hide = hide_button(ui, chrome).clicked();
+                                }
                                 menu
                             })
                             .inner
@@ -390,7 +457,20 @@ impl Rail {
                 self.flyout = None;
             }
         }
-        match stroke_anchor.filter(|_| self.flyout.is_none()) {
+        if let (true, Some(add)) = (self.adding, folded_add) {
+            let list = self.add_list(context, theme, editor, rail);
+            let pressed_elsewhere = context.input(|input| {
+                input.pointer.any_pressed()
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|position| !list.contains(position) && !add.contains(position))
+            });
+            if pressed_elsewhere {
+                self.adding = false;
+            }
+        }
+        match stroke_anchor.filter(|_| self.flyout.is_none() && !self.adding) {
             Some(anchor) => self.stroke(
                 context,
                 chrome,
@@ -483,6 +563,77 @@ impl Rail {
             })
             .response
             .rect
+    }
+
+    fn add_list(
+        &mut self,
+        context: &Context,
+        theme: Theme,
+        editor: &mut Editor,
+        rail: Rect,
+    ) -> Rect {
+        let chrome = Chrome::of(theme);
+        let room = rail.height() - 2.0 * FLYOUT_PADDING as f32 - 2.0;
+        egui::Area::new(Id::new("add_list"))
+            .order(Order::Foreground)
+            .fixed_pos(pos2(rail.right() + POPOVER_GAP, rail.top()))
+            .show(context, |ui| {
+                chrome.panel_frame(FLYOUT_PADDING).show(ui, |ui| {
+                    ui.set_width(FLYOUT_WIDTH);
+                    ScrollArea::vertical()
+                        .max_height(room)
+                        .min_scrolled_height(room)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                            for section in AddSection::all() {
+                                heading(ui, chrome, section.label, ROW_INSET);
+                                section.intro(ui, chrome, theme, editor, ROW_INSET);
+                                self.options(ui, chrome, theme, editor, &section.tools);
+                            }
+                        });
+                });
+            })
+            .response
+            .rect
+    }
+
+    fn options(
+        &mut self,
+        ui: &mut Ui,
+        chrome: &Chrome,
+        theme: Theme,
+        editor: &mut Editor,
+        tools: &[Tool],
+    ) {
+        for &tool in tools {
+            let on = editor.tool == tool;
+            if option(ui, chrome, theme, tool, on, editor.morphology).clicked() {
+                self.choose(editor, tool);
+            }
+        }
+    }
+
+    fn tiles(
+        &mut self,
+        ui: &mut Ui,
+        chrome: &Chrome,
+        theme: Theme,
+        editor: &mut Editor,
+        tools: &[Tool],
+    ) {
+        for row in tools.chunks(TILES_PER_ROW) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let size = vec2(ui.available_width() / TILES_PER_ROW as f32, TILE_HEIGHT);
+                for &tool in row {
+                    let on = editor.tool == tool;
+                    if tile(ui, chrome, theme, tool, size, on, editor.morphology).clicked() {
+                        self.choose(editor, tool);
+                        editor.selection = None;
+                    }
+                }
+            });
+        }
     }
 
     fn stroke(
@@ -736,62 +887,10 @@ impl Rail {
                         .max_height(room)
                         .min_scrolled_height(room)
                         .show(ui, |ui| {
-                            let groups = [
-                                ToolGroup::Neurons,
-                                ToolGroup::Stimuli,
-                                ToolGroup::Connections,
-                            ]
-                            .map(|group| (Some(group), group.label(), group.tools()));
-                            let measuring: Vec<Tool> = ToolGroup::Meters
-                                .tools()
-                                .iter()
-                                .copied()
-                                .chain([Tool::Place(Element::Note)])
-                                .collect();
-                            for (group, label, tools) in groups.into_iter().chain([(
-                                None,
-                                "Measure and annotate",
-                                &measuring[..],
-                            )]) {
-                                heading(ui, chrome, label, 0.0);
-                                match group {
-                                    Some(ToolGroup::Neurons) => morphology_picker(
-                                        ui,
-                                        chrome,
-                                        theme,
-                                        &mut editor.morphology,
-                                        0.0,
-                                    ),
-                                    Some(ToolGroup::Stimuli) => {
-                                        hint(ui, chrome, STIMULUS_HINT, 0.0)
-                                    }
-                                    Some(ToolGroup::Connections | ToolGroup::Meters) | None => {}
-                                }
-                                for row in tools.chunks(TILES_PER_ROW) {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 0.0;
-                                        let size = vec2(
-                                            ui.available_width() / TILES_PER_ROW as f32,
-                                            TILE_HEIGHT,
-                                        );
-                                        for &tool in row {
-                                            if tile(
-                                                ui,
-                                                chrome,
-                                                theme,
-                                                tool,
-                                                size,
-                                                editor.tool == tool,
-                                                editor.morphology,
-                                            )
-                                            .clicked()
-                                            {
-                                                self.choose(editor, tool);
-                                                editor.selection = None;
-                                            }
-                                        }
-                                    });
-                                }
+                            for section in AddSection::all() {
+                                heading(ui, chrome, section.label, 0.0);
+                                section.intro(ui, chrome, theme, editor, 0.0);
+                                self.tiles(ui, chrome, theme, editor, &section.tools);
                             }
                         });
                     ui.add_space(below);
