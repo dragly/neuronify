@@ -860,6 +860,16 @@ impl Neuronify {
         self.landing = Some(LandingScreen::new(true, ExamplesShown::in_this_build()));
     }
 
+    fn new_simulation(&mut self) {
+        let autosave = Autosave::copy_of(Details::named(UNTITLED), None);
+        self.open_world(
+            hecs::World::new(),
+            Milliseconds::ZERO,
+            DEFAULT_SPEED,
+            autosave,
+        )
+    }
+
     fn open_world(
         &mut self,
         world: hecs::World,
@@ -1207,15 +1217,7 @@ impl visula::Simulation for Neuronify {
                     let autosave = Autosave::saved(&self.library, id);
                     self.open_world(*world, time, speed, autosave)
                 }
-                Some(LandingChoice::NewSimulation) => {
-                    let autosave = Autosave::copy_of(Details::named(UNTITLED), None);
-                    self.open_world(
-                        hecs::World::new(),
-                        Milliseconds::ZERO,
-                        DEFAULT_SPEED,
-                        autosave,
-                    )
-                }
+                Some(LandingChoice::NewSimulation) => self.new_simulation(),
                 Some(LandingChoice::BackToSimulation) => self.landing = None,
                 Some(LandingChoice::About) => {
                     self.about = Some(AboutScreen::new(self.version, self.build))
@@ -1261,6 +1263,7 @@ impl visula::Simulation for Neuronify {
             Some(MenuChoice::Share) => {
                 self.share();
             }
+            Some(MenuChoice::NewSimulation) => self.new_simulation(),
             Some(MenuChoice::Open) => self.open(),
             Some(MenuChoice::Feedback) => self.open_report(),
             None => {}
