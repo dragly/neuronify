@@ -17,8 +17,8 @@ pub(crate) mod text_field;
 pub(crate) mod widgets;
 
 use egui::{
-    pos2, vec2, Align, Align2, Color32, Context, Id, Key, KeyboardShortcut, Layout, Modifiers,
-    Order, Pos2, Rect, Response, RichText, ScrollArea, Sense, Ui, Vec2, WidgetInfo, WidgetType,
+    pos2, vec2, Align, Align2, Color32, Context, Id, Key, KeyboardShortcut, Modifiers, Order, Pos2,
+    Rect, Response, RichText, ScrollArea, Sense, Ui, Vec2, WidgetInfo, WidgetType,
 };
 use hecs::{Entity, World};
 use visula::winit::dpi::PhysicalPosition;
@@ -81,6 +81,27 @@ pub enum Hosting {
     Embed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Wide,
+    Compact,
+}
+
+impl Layout {
+    pub fn of(hosting: Hosting, screen: Rect) -> Layout {
+        let narrow = screen.width() < COMPACT_WIDTH;
+        let short = screen.height() < COMPACT_HEIGHT;
+        let compact = match hosting {
+            Hosting::Embed if !crate::full_screen::is_on() => narrow,
+            Hosting::App | Hosting::Embed => narrow || short,
+        };
+        match compact {
+            true => Layout::Compact,
+            false => Layout::Wide,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Saving {
     Save,
@@ -115,8 +136,13 @@ impl Gui {
     pub fn new(hosting: Hosting) -> Gui {
         Gui {
             hosting,
+            rail: Rail::new(hosting),
             ..Default::default()
         }
+    }
+
+    fn layout(&self, screen: Rect) -> Layout {
+        Layout::of(self.hosting, screen)
     }
 
     pub fn forget_world(&mut self) {
@@ -138,7 +164,7 @@ impl Gui {
     pub fn canvas_area(&self, screen: Rect, editor: &Editor) -> Rect {
         match self.folds(editor) {
             true => screen,
-            false => canvas_area(screen, self.rail.is_shown()),
+            false => canvas_area(screen, self.layout(screen), self.rail.is_shown()),
         }
     }
 
@@ -150,11 +176,11 @@ impl Gui {
         self.rail.shortcuts(context, controls.editor);
         if self.folds(controls.editor) {
             self.folded(context, controls);
-            None
-        } else if is_compact(context.content_rect()) {
-            self.compact(context, controls)
-        } else {
-            self.wide(context, controls)
+            return None;
+        }
+        match self.layout(context.content_rect()) {
+            Layout::Compact => self.compact(context, controls),
+            Layout::Wide => self.wide(context, controls),
         }
     }
 
@@ -162,10 +188,11 @@ impl Gui {
         self.menu_open = false;
         self.playback_open = false;
         let chrome = Chrome::of(*controls.theme);
-        full_screen_button(context, chrome);
-        let (anchor, offset) = match is_compact(context.content_rect()) {
-            true => (Align2::RIGHT_TOP, vec2(-MARGIN, MARGIN)),
-            false => (
+        let layout = self.layout(context.content_rect());
+        full_screen_button(context, chrome, layout);
+        let (anchor, offset) = match layout {
+            Layout::Compact => (Align2::RIGHT_TOP, vec2(-MARGIN, MARGIN)),
+            Layout::Wide => (
                 Align2::RIGHT_BOTTOM,
                 vec2(-(MARGIN + FAB_SIZE + FAB_GAP), -MARGIN),
             ),
@@ -186,7 +213,7 @@ impl Gui {
         match self.hosting {
             Hosting::App if corner_buttons(context, theme) => choice = Some(MenuChoice::Examples),
             Hosting::App => {}
-            Hosting::Embed => full_screen_button(context, chrome),
+            Hosting::Embed => full_screen_button(context, chrome, Layout::Wide),
         }
         if editing {
             floating(
@@ -208,7 +235,7 @@ impl Gui {
             .empty_scene
             .invitation(controls.world, controls.editor.tool)
         {
-            let canvas = canvas_area(context.content_rect(), self.rail.is_shown());
+            let canvas = canvas_area(context.content_rect(), Layout::Wide, self.rail.is_shown());
             empty_scene::message(context, theme, canvas, invitation);
             if let Some(buttons) = rail
                 .buttons
@@ -219,7 +246,7 @@ impl Gui {
             }
         }
         if editing {
-            let canvas = canvas_area(context.content_rect(), self.rail.is_shown());
+            let canvas = canvas_area(context.content_rect(), Layout::Wide, self.rail.is_shown());
             let top = pos2(canvas.center().x, canvas.top() + MARGIN);
             edit_hint::show(context, theme, controls.edit_hint, top);
         }
@@ -244,16 +271,20 @@ impl Gui {
             controls.time,
             Placement::Panel,
         );
-        let shift = if self.rail.is_shown() {
-            (MARGIN + RAIL_WIDTH) / 2.0
+        let left = if self.rail.is_shown() {
+            MARGIN + RAIL_WIDTH
         } else {
             0.0
+        };
+        let right = match self.hosting {
+            Hosting::App => 0.0,
+            Hosting::Embed => MARGIN + 3.0 * FAB_SIZE + 2.0 * FAB_GAP,
         };
         playback::bar(
             context,
             theme,
             Align2::CENTER_BOTTOM,
-            vec2(shift, -MARGIN),
+            vec2((left - right) / 2.0, -MARGIN),
             controls.running,
             controls.speed,
             controls.time,
@@ -290,7 +321,7 @@ impl Gui {
                     choice = Some(MenuChoice::Examples);
                 }
             }
-            Hosting::Embed => full_screen_button(context, chrome),
+            Hosting::Embed => full_screen_button(context, chrome, Layout::Compact),
         }
         let more_inset = if editing {
             MARGIN + FAB_SIZE + FAB_GAP
@@ -313,7 +344,7 @@ impl Gui {
                 vec2(-MARGIN, MARGIN),
                 |ui| fab(ui, chrome, Icon::Check, "Done", true),
             );
-            let canvas = canvas_area(context.content_rect(), false);
+            let canvas = canvas_area(context.content_rect(), Layout::Compact, false);
             let top = pos2(canvas.center().x, canvas.top() + FAB_GAP);
             edit_hint::show(context, theme, controls.edit_hint, top);
             if done.clicked() {
@@ -347,7 +378,7 @@ impl Gui {
             .empty_scene
             .invitation(controls.world, controls.editor.tool);
         if let Some(invitation) = invitation.filter(|_| !self.rail.is_open()) {
-            let canvas = canvas_area(context.content_rect(), false);
+            let canvas = canvas_area(context.content_rect(), Layout::Compact, false);
             empty_scene::message(context, theme, canvas, invitation);
             if !self.playback_open && !self.menu_open {
                 empty_scene::callout(context, theme, add, CalloutSide::Above);
@@ -405,20 +436,19 @@ impl Gui {
     }
 }
 
-pub fn is_compact(screen: Rect) -> bool {
-    screen.width() < COMPACT_WIDTH || screen.height() < COMPACT_HEIGHT
-}
-
-pub fn canvas_area(screen: Rect, rail_shown: bool) -> Rect {
+pub fn canvas_area(screen: Rect, layout: Layout, rail_shown: bool) -> Rect {
     let mut area = screen;
-    if is_compact(screen) {
-        area.min.y += MARGIN + FAB_SIZE;
-        area.max.y -= TOOL_BAR_MARGIN + TOOL_BAR_HEIGHT;
-    } else {
-        if rail_shown {
-            area.min.x += MARGIN + RAIL_WIDTH;
+    match layout {
+        Layout::Compact => {
+            area.min.y += MARGIN + FAB_SIZE;
+            area.max.y -= TOOL_BAR_MARGIN + TOOL_BAR_HEIGHT;
         }
-        area.max.y -= MARGIN + BAR_HEIGHT;
+        Layout::Wide => {
+            if rail_shown {
+                area.min.x += MARGIN + RAIL_WIDTH;
+            }
+            area.max.y -= MARGIN + BAR_HEIGHT;
+        }
     }
     area
 }
@@ -629,14 +659,14 @@ fn floating(
         .inner
 }
 
-fn full_screen_button(context: &Context, chrome: &Chrome) {
+fn full_screen_button(context: &Context, chrome: &Chrome, layout: Layout) {
     let (icon, label) = match crate::full_screen::is_on() {
         true => (Icon::Shrink, "Leave full screen"),
         false => (Icon::Expand, "Full screen"),
     };
-    let (anchor, offset) = match is_compact(context.content_rect()) {
-        true => (Align2::LEFT_TOP, vec2(MARGIN, MARGIN)),
-        false => (Align2::RIGHT_BOTTOM, vec2(-MARGIN, -MARGIN)),
+    let (anchor, offset) = match layout {
+        Layout::Compact => (Align2::LEFT_TOP, vec2(MARGIN, MARGIN)),
+        Layout::Wide => (Align2::RIGHT_BOTTOM, vec2(-MARGIN, -MARGIN)),
     };
     let button = floating(context, "full_screen_button", anchor, offset, |ui| {
         fab(ui, chrome, icon, label, false)
@@ -852,7 +882,7 @@ fn menu(
 fn stacked_row(ui: &mut Ui, chrome: &Chrome, label: &str, value: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), MENU_ROW_HEIGHT),
-        Layout::left_to_right(Align::Max),
+        egui::Layout::left_to_right(Align::Max),
         |ui| {
             ui.add_space(8.0);
             ui.label(RichText::new(label).size(13.5).color(chrome.text));
@@ -860,7 +890,7 @@ fn stacked_row(ui: &mut Ui, chrome: &Chrome, label: &str, value: impl FnOnce(&mu
     );
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), MENU_ROW_HEIGHT),
-        Layout::left_to_right(Align::Center),
+        egui::Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(8.0);
             value(ui);
@@ -871,11 +901,11 @@ fn stacked_row(ui: &mut Ui, chrome: &Chrome, label: &str, value: impl FnOnce(&mu
 fn labelled_row(ui: &mut Ui, chrome: &Chrome, label: &str, value: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), MENU_ROW_HEIGHT),
-        Layout::left_to_right(Align::Center),
+        egui::Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(8.0);
             ui.label(RichText::new(label).size(13.5).color(chrome.text));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(4.0);
                 value(ui);
             });
