@@ -22,6 +22,7 @@ use rail::STROKE_ID;
 
 const SCREEN: Vec2 = vec2(1280.0, 800.0);
 const PHONE: Vec2 = vec2(390.0, 760.0);
+const EMBED: Vec2 = vec2(676.0, 400.0);
 
 struct Harness {
     context: Context,
@@ -129,6 +130,13 @@ impl Harness {
             harness.frame(vec![]);
         }
         harness
+    }
+
+    fn unfold(&mut self) {
+        self.click_area("edit_button");
+        for _ in 0..2 {
+            self.frame(vec![]);
+        }
     }
 
     fn editing(&self) -> bool {
@@ -1679,8 +1687,9 @@ fn the_playback_bar_keeps_the_speed_within_bounds() {
 #[test]
 fn the_canvas_area_leaves_out_the_rail_and_the_playback_bar() {
     let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
-    let shown = canvas_area(screen, true);
-    let hidden = canvas_area(screen, false);
+    assert_eq!(Layout::of(Hosting::App, screen), Layout::Wide);
+    let shown = canvas_area(screen, Layout::Wide, true);
+    let hidden = canvas_area(screen, Layout::Wide, false);
     assert_eq!(shown.left(), MARGIN + RAIL_WIDTH);
     assert_eq!(hidden.left(), 0.0);
     assert_eq!(shown.bottom(), SCREEN.y - MARGIN - BAR_HEIGHT);
@@ -2001,8 +2010,9 @@ fn the_inspector_sheet_follows_its_handle() {
 #[test]
 fn the_canvas_area_on_phones_leaves_out_the_bars() {
     let screen = Rect::from_min_size(Pos2::ZERO, PHONE);
+    assert_eq!(Layout::of(Hosting::App, screen), Layout::Compact);
     for rail_shown in [true, false] {
-        let area = canvas_area(screen, rail_shown);
+        let area = canvas_area(screen, Layout::Compact, rail_shown);
         assert_eq!(area.left(), 0.0);
         assert_eq!(area.top(), MARGIN + FAB_SIZE);
         assert_eq!(area.bottom(), PHONE.y - TOOL_BAR_MARGIN - TOOL_BAR_HEIGHT);
@@ -2175,7 +2185,7 @@ fn only(ids: &[&str]) -> Vec<Id> {
 
 #[test]
 fn an_embed_shows_only_edit_and_full_screen_until_edit_is_pressed() {
-    for screen in [SCREEN, PHONE] {
+    for screen in [SCREEN, PHONE, EMBED] {
         let mut harness = Harness::embedded(screen, World::new(), None);
         assert_eq!(
             harness.shown_areas(),
@@ -2193,7 +2203,7 @@ fn an_embed_shows_only_edit_and_full_screen_until_edit_is_pressed() {
 
 #[test]
 fn full_screen_keeps_its_corner_while_an_embed_unfolds() {
-    for screen in [SCREEN, PHONE] {
+    for screen in [SCREEN, PHONE, EMBED] {
         let mut harness = Harness::embedded(screen, World::new(), None);
         let area = |harness: &Harness| {
             harness
@@ -2225,7 +2235,7 @@ fn view_on_the_rail_folds_an_embed() {
     harness.click_area("edit_button");
     harness.click_text("View");
     assert!(!harness.editing());
-    assert!(!harness.shows("Neurons"));
+    assert!(!harness.shows("Erase"));
 }
 
 #[test]
@@ -2233,7 +2243,90 @@ fn a_selection_unfolds_an_embed() {
     let (world, neuron) = one_neuron();
     let harness = Harness::embedded(SCREEN, world, Some(neuron));
     assert!(harness.editing());
-    assert!(harness.shows("Neurons"));
+    assert!(harness.shows("Erase"));
+}
+
+#[test]
+fn a_wide_embed_takes_the_rail_and_the_inspector_panel_however_short() {
+    let (world, neuron) = one_neuron();
+    let harness = Harness::embedded(EMBED, world, Some(neuron));
+    let shown = harness.shown_areas();
+    assert!(shown.contains(&Id::new("rail")));
+    assert!(shown.contains(&Id::new("inspector")));
+    assert!(!shown.contains(&Id::new("tool_bar")));
+    assert!(!shown.contains(&Id::new("inspector_sheet")));
+}
+
+#[test]
+fn a_narrow_embed_keeps_the_tool_bar() {
+    let mut harness = Harness::embedded(vec2(346.0, 400.0), World::new(), None);
+    harness.unfold();
+    let shown = harness.shown_areas();
+    assert!(shown.contains(&Id::new("tool_bar")));
+    assert!(!shown.contains(&Id::new("rail")));
+}
+
+#[test]
+fn the_rail_of_an_embed_keeps_its_elements_behind_add_to_fit() {
+    let mut harness = Harness::embedded(EMBED, World::new(), None);
+    harness.unfold();
+    assert!(!harness.shows("Neurons") && !harness.shows("ADD"));
+    let add = harness.text_rect("Add").unwrap();
+    assert!(add.bottom() < EMBED.y - MARGIN);
+    let rail = harness
+        .context
+        .memory(|memory| memory.area_rect(Id::new("rail")))
+        .unwrap();
+    assert!(rail.bottom() <= EMBED.y - MARGIN + 1.0);
+}
+
+#[test]
+fn add_in_an_embed_lists_every_element_beside_the_rail() {
+    let mut harness = Harness::embedded(EMBED, World::new(), None);
+    harness.unfold();
+    harness.click_text("Add");
+    assert!(harness.shows("Point neurons") && harness.shows("Excitatory neuron"));
+    let list = harness
+        .context
+        .memory(|memory| memory.area_rect(Id::new("add_list")))
+        .unwrap();
+    assert!(list.bottom() <= EMBED.y - MARGIN + 1.0);
+    harness.scroll_to_the_end_at(list.center());
+    let note = Tool::Place(Element::Note);
+    harness.click_text(note.name());
+    assert_eq!(harness.editor.tool, note);
+    assert!(!harness.shown_areas().contains(&Id::new("add_list")));
+}
+
+#[test]
+fn add_in_an_embed_closes_its_list_when_pressed_again_or_elsewhere() {
+    let mut harness = Harness::embedded(EMBED, World::new(), None);
+    harness.unfold();
+    harness.click_text("Add");
+    assert!(harness.shows("Point neurons"));
+    harness.click_text("Add");
+    assert!(!harness.shows("Point neurons"));
+    harness.click_text("Add");
+    harness.click(pos2(EMBED.x - 100.0, EMBED.y / 2.0));
+    assert!(!harness.shows("Point neurons"));
+    assert!(harness.editing());
+}
+
+#[test]
+fn the_playback_bar_of_a_wide_embed_stays_clear_of_the_rail_and_the_corner_buttons() {
+    for width in [640.0, EMBED.x, 1280.0] {
+        let mut harness = Harness::embedded(vec2(width, EMBED.y), World::new(), None);
+        harness.unfold();
+        let area = |id: &str| {
+            harness
+                .context
+                .memory(|memory| memory.area_rect(Id::new(id)))
+                .unwrap_or_else(|| panic!("{id} is not on screen"))
+        };
+        let playback = area("playback");
+        assert!(playback.left() > area("rail").right(), "{width}");
+        assert!(playback.right() < area("history_buttons").left(), "{width}");
+    }
 }
 
 #[test]

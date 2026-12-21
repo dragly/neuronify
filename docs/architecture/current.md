@@ -627,6 +627,11 @@ Until then the embed asks for frames even out of view,
 so one that starts just below the visible part of the page is ready when it scrolls in.
 While the tool only views, `Gui` folds an embed to an Edit and a Full screen button,
 and the canvas leaves the wheel, drags and pinches to the page.
+The app takes the phone layout below 640 × 560 points,
+but an embed in a page goes by its width alone,
+so one in an article column gets the desktop rail and inspector at the default 400 px.
+Its rail keeps the elements behind Add, which lists them beside the rail,
+and has no hide button, so that it fits.
 Full screen uses the browser's fullscreen for the canvas,
 or makes the canvas fill the window where the browser has none (iPhones).
 Open in Neuronify, in an embed's menu, opens the app beside `embed.js` in a new tab
