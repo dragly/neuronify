@@ -76,6 +76,7 @@ impl Start {
             canvas_name,
             click_to_activate: false,
             app_id: None,
+            when_occluded: visula::WhenOccluded::Pause,
         }
     }
 

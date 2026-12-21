@@ -11,9 +11,9 @@ crate-type = ["cdylib", "rlib"]
 vetted-examples = []
 
 [dependencies]
-visula = { git = "https://github.com/dragly/visula", rev = "0420f6cbb7659f87604e2f365a5333572c8ee91f" }
-visula-derive = { git = "https://github.com/dragly/visula", rev = "0420f6cbb7659f87604e2f365a5333572c8ee91f" }
-visula-core = { git = "https://github.com/dragly/visula", rev = "0420f6cbb7659f87604e2f365a5333572c8ee91f" }
+visula = { git = "https://github.com/dragly/visula", rev = "8a43b194a4af542bfefbcc2e26adc7b8fbde0aa4" }
+visula-derive = { git = "https://github.com/dragly/visula", rev = "8a43b194a4af542bfefbcc2e26adc7b8fbde0aa4" }
+visula-core = { git = "https://github.com/dragly/visula", rev = "8a43b194a4af542bfefbcc2e26adc7b8fbde0aa4" }
 wgpu = { version = "29", features = ["webgl"] }
 glam = { version = "0.30", features = ["bytemuck", "serde"] }
 bytemuck = { version = "1.24", features = ["derive"] }

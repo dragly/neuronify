@@ -235,7 +235,7 @@ The landing previews step their own worlds the same way.
 Neither clock steps the scene while something hides it:
 the landing screen, About, a share sheet,
 or the window being out of view, as for an embed scrolled off the page.
-visula draws no frames while the window is out of view,
+visula draws no frames while the window is out of view (`WhenOccluded::Pause` in its run config),
 and the frame clock leaves that time out when it shows again.
 Cables are both the electrical and the mechanical structure,
 but a cable's electrical length is fixed when it is made,
