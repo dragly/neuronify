@@ -1,6 +1,7 @@
 use egui::Response;
 
 pub const SUPPORT: &str = "https://dragly.org/neuronify/support";
+pub const APP: &str = "https://dragly.org/neuronify/app/";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_on_click(response: &Response, url: &str) {
@@ -15,11 +16,13 @@ pub fn open_on_click(response: &Response, url: &str) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open_scene_on_click(_response: &Response) {}
+pub fn app() -> String {
+    APP.to_owned()
+}
 
 #[cfg(target_arch = "wasm32")]
-pub fn open_scene_on_click(response: &Response) {
-    crate::web::open_scene_on_pointer_up(response);
+pub fn app() -> String {
+    crate::web::app_address().unwrap_or_else(|| APP.to_owned())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

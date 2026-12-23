@@ -250,7 +250,7 @@ from Neuronify 1 files (`.nfy`) by their first bytes:
 ```mermaid
 flowchart TB
   openNative["<b>Native</b><br/>Open, command line"] --> bytes
-  openWeb["<b>Web</b><br/>Open, ?file=, #scene=, embeds"] --> bytes
+  openWeb["<b>Web</b><br/>Open, ?file=, embeds"] --> bytes
   bytes["load_from_bytes"] -->|"save file"| load["serialization::load"]
   bytes -->|"otherwise"| legacy["Neuronify 1 file:<br/>parse and convert"]
   stored["Library and<br/>examples"] --> load
@@ -306,7 +306,7 @@ Edits (`take_edited`) start the autosave timer, and so do speed and view changes
 and when the window is hidden or closed.
 On the web, each edit also writes a backup to local storage,
 which `Library::poll` saves into the library on the next start.
-A file opened through the dialog or a scene from an embed joins the library at once,
+A file opened through the dialog joins the library at once,
 and an example or `?file=` only once it is edited.
 An embed keeps its library in memory, so its edits are gone after a reload.
 The library writes its name and description for a simulation into the file on every save,
@@ -608,11 +608,8 @@ Its rail keeps the elements behind Add, which lists them beside the rail,
 and has no hide button, so that it fits.
 Full screen uses the browser's fullscreen for the canvas,
 or makes the canvas fill the window where the browser has none (iPhones).
-Open in Neuronify, in an embed's menu, opens the app beside `embed.js` in a new tab
-with the scene as it is, base64 after `#scene=` in the address.
-While the menu is open, the embed saves that address every frame,
-so the tab can open at the pointer's release.
-The app adds such a scene to the library at once and takes it out of the address.
+Open in Neuronify…, in an embed's menu, shows the steps to go on in the app:
+save the file, open the app beside `embed.js` in a new tab and pick the file there with Open….
 
 ### Tests
 
