@@ -7,6 +7,7 @@ mod hold_ring;
 pub(crate) mod icons;
 pub(crate) mod inspector;
 mod loupe;
+pub(crate) mod open_in_app;
 mod playback;
 mod rail;
 mod sheet;
@@ -73,6 +74,7 @@ pub enum MenuChoice {
     Examples,
     About,
     Feedback,
+    OpenInApp,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -152,10 +154,6 @@ impl Gui {
 
     pub fn rail_shown(&self) -> bool {
         self.rail.is_shown()
-    }
-
-    pub fn offers_scene(&self) -> bool {
-        self.hosting == Hosting::Embed && self.menu_open
     }
 
     pub fn folds(&self, editor: &Editor) -> bool {
@@ -721,10 +719,10 @@ fn menu(
                 ScrollArea::vertical().show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
                     let app = hosting == Hosting::App;
-                    if hosting == Hosting::Embed {
-                        let open = icon_row(ui, chrome, Icon::NewTab, "Open in Neuronify");
-                        links::open_scene_on_click(&open);
-                        opened_link = open.clicked();
+                    if hosting == Hosting::Embed
+                        && icon_row(ui, chrome, Icon::NewTab, "Open in Neuronify…").clicked()
+                    {
+                        picked = Some(MenuChoice::OpenInApp);
                     }
                     if app && icon_row(ui, chrome, Icon::Plus, "New simulation").clicked() {
                         picked = Some(MenuChoice::NewSimulation);
@@ -753,7 +751,7 @@ fn menu(
                     }
                     let support = icon_row(ui, chrome, Icon::Heart, "Support Neuronify");
                     links::open_on_click(&support, links::SUPPORT);
-                    opened_link |= support.clicked();
+                    opened_link = support.clicked();
                     separator(ui, chrome);
                     heading(ui, chrome, "View", 8.0);
                     labelled_row(ui, chrome, "Theme", |ui| {

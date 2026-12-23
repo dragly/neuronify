@@ -13,11 +13,13 @@ use crate::examples::{self, Example, ExamplesShown};
 use crate::feedback::{self, Feedback, Pointer};
 use crate::fire_hint::FireHint;
 use crate::frame_clock::{FrameClock, StepClock};
+use crate::gui::open_in_app::{OpenInAppChoice, OpenInAppDialog};
 use crate::gui::{self, FileError, Gui, Hosting, MenuChoice, Saving};
 use crate::inertia::Inertia;
 use crate::landing::about::{AboutChoice, AboutScreen, Build};
 use crate::landing::{LandingChoice, LandingScreen};
 use crate::library::{Autosave, Library, UNTITLED};
+use crate::links;
 use crate::measurement::loudspeaker::{take_heard, Loudspeaker};
 use crate::measurement::Meter;
 use crate::note::Link;
@@ -97,6 +99,7 @@ pub struct Neuronify {
     landing: Option<LandingScreen>,
     about: Option<AboutScreen>,
     report: Option<ReportDialog>,
+    open_in_app: Option<OpenInAppDialog>,
     version: &'static str,
     build: Build,
     editor: Editor,
@@ -376,6 +379,7 @@ impl Neuronify {
             landing,
             about: None,
             report: None,
+            open_in_app: None,
             version,
             build,
             editor: Editor::default(),
@@ -476,17 +480,6 @@ impl Neuronify {
         if self.applied_scrolling != Some(scrolling) {
             crate::web::set_scrolling(&application.window, scrolling);
             self.applied_scrolling = Some(scrolling);
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn offer_scene(&mut self) {
-        if !self.gui.offers_scene() {
-            return;
-        }
-        match self.saved() {
-            Ok(bytes) => crate::web::offer_scene(&bytes),
-            Err(error) => log::error!("Could not offer the scene: {error}"),
         }
     }
 
@@ -804,7 +797,7 @@ impl Neuronify {
         }
     }
 
-    fn save_for_report(&mut self) -> bool {
+    fn save_or_share(&mut self) -> bool {
         match self.saving {
             Saving::Share => self.share(),
             Saving::Save | Saving::SaveOrShare => self.save(),
@@ -896,6 +889,7 @@ impl Neuronify {
         self.edit_hint.forget_world();
         self.feedback = Feedback::default();
         self.report = None;
+        self.open_in_app = None;
         self.landing = None;
         self.frame_scene_requested = true;
     }
@@ -1008,7 +1002,6 @@ impl visula::Simulation for Neuronify {
                 let (opening, origin) = match file.source {
                     crate::web::Source::Picked => (Opening::Import, None),
                     crate::web::Source::Fetched { url } => (Opening::Copy, url),
-                    crate::web::Source::Address => (Opening::Import, None),
                 };
                 self.open_file(&file.name, &file.bytes, opening)?;
                 self.origin = origin;
@@ -1249,8 +1242,6 @@ impl visula::Simulation for Neuronify {
             true => None,
             false => self.gui.show(context, controls),
         };
-        #[cfg(target_arch = "wasm32")]
-        self.offer_scene();
         if self.speed != speed {
             self.editor.mark_settings_changed();
         }
@@ -1268,6 +1259,9 @@ impl visula::Simulation for Neuronify {
             Some(MenuChoice::NewSimulation) => self.new_simulation(),
             Some(MenuChoice::Open) => self.open(),
             Some(MenuChoice::Feedback) => self.open_report(),
+            Some(MenuChoice::OpenInApp) => {
+                self.open_in_app = Some(OpenInAppDialog::new(links::app(), self.saving))
+            }
             None => {}
         }
         let reported = self
@@ -1276,12 +1270,25 @@ impl visula::Simulation for Neuronify {
             .and_then(|report| report.show(context, self.theme));
         match reported {
             Some(ReportChoice::Close) => self.report = None,
-            Some(ReportChoice::SaveFile) if self.save_for_report() => {
+            Some(ReportChoice::SaveFile) if self.save_or_share() => {
                 if let Some(report) = &mut self.report {
                     report.file_saved();
                 }
             }
             Some(ReportChoice::SaveFile) | None => {}
+        }
+        let opening = self
+            .open_in_app
+            .as_mut()
+            .and_then(|dialog| dialog.show(context, self.theme));
+        match opening {
+            Some(OpenInAppChoice::Close) => self.open_in_app = None,
+            Some(OpenInAppChoice::SaveFile) if self.save_or_share() => {
+                if let Some(dialog) = &mut self.open_in_app {
+                    dialog.file_saved();
+                }
+            }
+            Some(OpenInAppChoice::SaveFile) | None => {}
         }
         if let Some(hint) = self.connection_hint() {
             let tip = camera::screen_position(application, hint.label);
@@ -1319,7 +1326,10 @@ impl visula::Simulation for Neuronify {
         ) {
             self.save_edits();
         }
-        let covered = self.landing.is_some() || self.about.is_some() || self.report.is_some();
+        let covered = self.landing.is_some()
+            || self.about.is_some()
+            || self.report.is_some()
+            || self.open_in_app.is_some();
         if covered && is_press_scroll_or_touch(event) {
             return;
         }

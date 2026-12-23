@@ -21,7 +21,6 @@ use web_sys::{
 };
 
 use crate::app::{Scrolling, Start};
-use crate::library::UNTITLED;
 
 const REVOKE_DELAY_MS: i32 = 10_000;
 const TICK_MS: u32 = 10;
@@ -35,7 +34,6 @@ const EMBED_STATE: &str = "data-neuronify-state";
 const LOADING_EMBED: &str = "loading";
 const RUNNING_EMBED: &str = "running";
 const APP_ADDRESS: &str = "data-neuronify-app";
-const SCENE_IN_ADDRESS: &str = "#scene=";
 const FILLED_WINDOW_STYLE: &str = "position: fixed; inset: 0; width: 100%; height: 100%; \
     margin: 0; border: 0; border-radius: 0; z-index: 2147483647;";
 const KEYBOARD_STYLE: &str = "left: 0; top: 0; opacity: 0; \
@@ -47,7 +45,6 @@ enum Release {
     Open(String),
     Copy(String),
     FullScreen,
-    OpenScene,
 }
 
 impl Release {
@@ -56,7 +53,6 @@ impl Release {
             Release::Open(url) => open_in_new_tab(url),
             Release::Copy(text) => copy(text),
             Release::FullScreen => toggle_full_screen(),
-            Release::OpenScene => open_offered_scene(),
         }
     }
 }
@@ -102,7 +98,6 @@ pub struct LoadedFile {
 pub enum Source {
     Picked,
     Fetched { url: Option<String> },
-    Address,
 }
 
 pub enum ReadError {
@@ -148,7 +143,6 @@ thread_local! {
     static SHARE_FAILURE: RefCell<Option<JsValue>> = const { RefCell::new(None) };
     static EMBEDDED_CANVAS: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
     static FILLING: RefCell<Option<Filling>> = const { RefCell::new(None) };
-    static OFFERED_SCENE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub fn start() -> Start {
@@ -165,10 +159,6 @@ pub fn start() -> Start {
         set_embed_state(&canvas, LOADING_EMBED);
         EMBEDDED_CANVAS.set(Some(canvas));
         return start;
-    }
-    if let Some(scene) = take_scene_in_address() {
-        LOADED.set(Some(scene));
-        return Start::File;
     }
     match requested_file() {
         Some(url) => {
@@ -417,69 +407,8 @@ pub fn set_scrolling(window: &visula::winit::window::Window, scrolling: Scrollin
     }
 }
 
-pub fn offer_scene(bytes: &[u8]) {
-    let offered = scene_link(bytes);
-    if let Err(error) = &offered {
-        log::error!("Could not offer the scene: {error:?}");
-    }
-    OFFERED_SCENE.set(offered.ok());
-}
-
-pub fn open_scene_on_pointer_up(response: &egui::Response) {
-    act_on_pointer_up(response, Release::OpenScene);
-}
-
-fn scene_link(bytes: &[u8]) -> Result<String, JsValue> {
-    let app = embedded_canvas()
-        .and_then(|canvas| canvas.get_attribute(APP_ADDRESS))
-        .ok_or("no address of the app on the canvas")?;
-    let window = web_sys::window().ok_or("no global window")?;
-    let binary: String = bytes.iter().copied().map(char::from).collect();
-    Ok(format!("{app}{SCENE_IN_ADDRESS}{}", window.btoa(&binary)?))
-}
-
-fn open_offered_scene() {
-    match OFFERED_SCENE.with_borrow(Clone::clone) {
-        Some(url) => open_in_new_tab(&url),
-        None => log::error!("Could not open the scene: none was offered"),
-    }
-}
-
-fn take_scene_in_address() -> Option<Result<LoadedFile, ReadError>> {
-    let window = web_sys::window()?;
-    let location = window.location();
-    let hash = location.hash().ok()?;
-    let encoded = hash.strip_prefix(SCENE_IN_ADDRESS)?;
-    let scene = scene_bytes(&window, encoded)
-        .map(|bytes| LoadedFile {
-            name: UNTITLED.to_owned(),
-            bytes,
-            source: Source::Address,
-        })
-        .map_err(|error| ReadError::Read {
-            name: UNTITLED.to_owned(),
-            reason: reason(&error),
-        });
-    let address = format!(
-        "{}{}",
-        location.pathname().unwrap_or_default(),
-        location.search().unwrap_or_default()
-    );
-    let cleared = window
-        .history()
-        .and_then(|history| history.replace_state_with_url(&JsValue::NULL, "", Some(&address)));
-    if let Err(error) = cleared {
-        log::error!("Could not take the scene out of the address: {error:?}");
-    }
-    Some(scene)
-}
-
-fn scene_bytes(window: &web_sys::Window, encoded: &str) -> Result<Vec<u8>, JsValue> {
-    window
-        .atob(encoded)?
-        .chars()
-        .map(|byte| u8::try_from(u32::from(byte)).map_err(|_| "a character beyond one byte".into()))
-        .collect()
+pub fn app_address() -> Option<String> {
+    embedded_canvas()?.get_attribute(APP_ADDRESS)
 }
 
 fn fills_window() -> bool {
