@@ -1,29 +1,21 @@
 use egui::{
-    pos2, vec2, Align, Align2, Color32, Context, FontId, Frame, Id, Layout, Margin, Modal, Painter,
-    Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
-    WidgetInfo, WidgetType,
+    vec2, Context, FontId, Frame, Id, Margin, Modal, Painter, Rect, RichText, ScrollArea, Sense,
+    Shape, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, WidgetType,
 };
 
 use super::{IssueLink, Report};
-use crate::gui::style::{Chrome, PANEL_RADIUS};
-use crate::gui::text_field::{covered_by_keyboard, text_field, Lines};
-use crate::gui::widgets::close_button;
+use crate::gui::dialog::{self, button, buttons, BUTTON_RADIUS};
+use crate::gui::style::Chrome;
+use crate::gui::text_field::{text_field, Lines};
 use crate::links;
 use crate::rendering::Theme;
 
-const DIALOG_WIDTH: f32 = 300.0;
-const DIALOG_PADDING: i8 = 20;
-const SCREEN_MARGIN: f32 = 16.0;
 const ROW_HEIGHT: f32 = 44.0;
 const ROW_RADIUS: u8 = 8;
 const BOX_SIZE: f32 = 20.0;
 const BOX_RADIUS: u8 = 6;
-const BUTTON_HEIGHT: f32 = 36.0;
-const BUTTON_RADIUS: u8 = 10;
 const COMMENT_ROWS: usize = 3;
 const REPORT_HEIGHT: f32 = 200.0;
-const CLOSE_SIZE: f32 = 32.0;
-const CLOSE_ICON: f32 = 18.0;
 const COMMENT: &str = "report comment";
 const CLOSE: &str = "report close";
 const DISCARD_PROMPT: &str = "report discard";
@@ -92,33 +84,17 @@ impl ReportDialog {
             self.status = Status::CopyFailed;
         }
         let chrome = Chrome::of(theme);
-        let screen = context.content_rect();
-        let width = DIALOG_WIDTH.min(screen.width() - 2.0 * SCREEN_MARGIN);
-        let inner = 2.0 * DIALOG_PADDING as f32;
-        let height = screen.height() - 2.0 * SCREEN_MARGIN - inner - covered_by_keyboard();
-        let above_keyboard = vec2(0.0, -covered_by_keyboard() / 2.0);
-        let modal = Modal::new(Id::new("report"))
-            .area(
-                Modal::default_area(Id::new("report"))
-                    .anchor(Align2::CENTER_CENTER, above_keyboard),
-            )
-            .frame(frame(chrome))
-            .show(context, |ui| {
-                ui.set_width(width - inner);
-                ui.set_max_height(height.max(ROW_HEIGHT));
-                ui.style_mut().interaction.selectable_labels = false;
-                let closed = heading(ui, chrome);
-                let choice = ScrollArea::vertical()
-                    .show(ui, |ui| self.contents(ui, chrome))
-                    .inner;
-                match closed {
-                    true => Some(ReportChoice::Close),
-                    false => choice,
-                }
-            });
-        let choice = match modal.should_close() {
+        let shown = dialog::show(
+            context,
+            Id::new("report"),
+            chrome,
+            TITLE,
+            Id::new(CLOSE),
+            |ui| self.contents(ui, chrome),
+        );
+        let choice = match shown.closed {
             true => Some(ReportChoice::Close),
-            false => modal.inner,
+            false => shown.inner,
         };
         let choice = match choice {
             Some(ReportChoice::Close) if !self.report.comment.trim().is_empty() => {
@@ -129,22 +105,17 @@ impl ReportDialog {
             choice => choice,
         };
         match self.asking_to_discard {
-            true => self.ask_to_discard(context, chrome, width - inner),
+            true => self.ask_to_discard(context, chrome),
             false => choice,
         }
     }
 
-    fn ask_to_discard(
-        &mut self,
-        context: &Context,
-        chrome: &Chrome,
-        width: f32,
-    ) -> Option<ReportChoice> {
+    fn ask_to_discard(&mut self, context: &Context, chrome: &Chrome) -> Option<ReportChoice> {
         let mut answer = None;
         let modal = Modal::new(Id::new(DISCARD_PROMPT))
-            .frame(frame(chrome))
+            .frame(dialog::frame(chrome))
             .show(context, |ui| {
-                ui.set_width(width);
+                ui.set_width(dialog::inner_width(context));
                 ui.style_mut().interaction.selectable_labels = false;
                 ui.label(RichText::new(DISCARD_COMMENT).size(18.0).color(chrome.text));
                 ui.add_space(16.0);
@@ -357,28 +328,6 @@ fn paint_box(painter: &Painter, square: Rect, checked: bool, chrome: &Chrome) {
     }
 }
 
-fn frame(chrome: &Chrome) -> Frame {
-    Frame::new()
-        .fill(chrome.panel)
-        .corner_radius(PANEL_RADIUS)
-        .inner_margin(DIALOG_PADDING)
-}
-
-fn heading(ui: &mut Ui, chrome: &Chrome) -> bool {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), CLOSE_SIZE), Sense::hover());
-    ui.new_child(
-        UiBuilder::new()
-            .max_rect(row)
-            .layout(Layout::left_to_right(Align::Center)),
-    )
-    .label(RichText::new(TITLE).size(18.0).color(chrome.text));
-    let close = Rect::from_center_size(
-        pos2(row.right() - CLOSE_ICON / 2.0, row.center().y),
-        Vec2::splat(CLOSE_SIZE),
-    );
-    close_button(ui, chrome, close, Id::new(CLOSE)).clicked()
-}
-
 fn file_row(ui: &mut Ui, chrome: &Chrome, recommended: bool, detail: &str) -> bool {
     ui.add_space(6.0);
     title_with_tag(ui, chrome, SIMULATION_FILE, recommended);
@@ -406,23 +355,6 @@ fn title_with_tag(ui: &mut Ui, chrome: &Chrome, title: &str, recommended: bool) 
 fn field_label(ui: &mut Ui, chrome: &Chrome, text: &str) {
     ui.label(RichText::new(text).size(13.5).color(chrome.subtext));
     ui.add_space(2.0);
-}
-
-fn buttons(ui: &mut Ui, add_buttons: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), BUTTON_HEIGHT),
-        Layout::right_to_left(Align::Center),
-        add_buttons,
-    );
-}
-
-fn button(ui: &mut Ui, label: &str, text: Color32, fill: Color32) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).size(15.0).color(text))
-            .fill(fill)
-            .corner_radius(BUTTON_RADIUS)
-            .min_size(vec2(88.0, BUTTON_HEIGHT)),
-    )
 }
 
 #[cfg(test)]
