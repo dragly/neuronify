@@ -1,4 +1,5 @@
 mod attach_ring;
+pub(crate) mod dialog;
 mod edit_hint;
 mod empty_scene;
 mod hitboxes;
