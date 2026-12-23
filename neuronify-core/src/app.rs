@@ -1213,6 +1213,7 @@ impl visula::Simulation for Neuronify {
                         autosave,
                     )
                 }
+                Some(LandingChoice::Open) => self.open(),
                 Some(LandingChoice::BackToSimulation) => self.landing = None,
                 Some(LandingChoice::About) => {
                     self.about = Some(AboutScreen::new(self.version, self.build))
