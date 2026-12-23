@@ -1219,6 +1219,7 @@ impl visula::Simulation for Neuronify {
                     self.open_world(*world, time, speed, autosave)
                 }
                 Some(LandingChoice::NewSimulation) => self.new_simulation(),
+                Some(LandingChoice::Open) => self.open(),
                 Some(LandingChoice::BackToSimulation) => self.landing = None,
                 Some(LandingChoice::About) => {
                     self.about = Some(AboutScreen::new(self.version, self.build))

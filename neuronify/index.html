@@ -167,6 +167,21 @@
           var(--placeholder) 0
         );
       }
+      .open svg {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 16.875%;
+        transform: translate(-50%, -50%);
+        overflow: visible;
+        fill: none;
+        stroke: var(--placeholder);
+        stroke-width: 2px;
+        stroke-linejoin: round;
+      }
+      .open path {
+        vector-effect: non-scaling-stroke;
+      }
       .name {
         max-width: 100%;
         height: 12px;
@@ -271,6 +286,7 @@
         <div class="heading"><div class="bar" style="width: 148px"></div><div class="bar see-all" hidden></div></div>
         <div class="cards">
           <div class="card"><div class="thumbnail plus"></div><div class="bar name" style="width: 110px"></div><div class="bar line" style="width: 111px"></div></div>
+          <div class="card"><div class="thumbnail open"><svg viewBox="-1 -0.7 2 1.4"><path d="M-1 -0.7H-0.33L-0.1 -0.47H1V0.7H-1Z" /></svg></div><div class="bar name" style="width: 45px"></div><div class="bar line" style="width: 105px"></div></div>
         </div>
         <script>
           (() => {
@@ -279,8 +295,8 @@
               saved = Number(localStorage.getItem("neuronify-saved-simulations")) || 0;
             } catch {}
             const cards = document.currentScript.previousElementSibling;
-            const names = [70, 95, 55, 110, 80];
-            const dates = [88, 118, 88, 60, 100];
+            const names = [70, 95, 55, 110];
+            const dates = [88, 118, 88, 60];
             for (let i = 0; i < Math.min(saved, names.length); i++) {
               cards.insertAdjacentHTML(
                 "beforeend",
