@@ -22,10 +22,7 @@
     <link rel="modulepreload" href="neuron-tile.js" />
     <link rel="modulepreload" href="neuron-icon.js" />
     <script>
-      if (
-        new URLSearchParams(location.search).has("file") ||
-        location.hash.startsWith("#scene=")
-      ) {
+      if (new URLSearchParams(location.search).has("file")) {
         document.documentElement.classList.add("scene");
       }
     </script>
