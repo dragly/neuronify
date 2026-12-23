@@ -10,8 +10,8 @@ use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, Utc}
 use egui::text::LayoutJob;
 use egui::{
     pos2, vec2, Align, Align2, Color32, CursorIcon, FontId, Galley, Key, Layout, Painter, Rect,
-    Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextWrapMode, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextWrapMode, Ui, Vec2,
+    WidgetInfo, WidgetType,
 };
 use hecs::World;
 
@@ -97,12 +97,21 @@ const FOLDER_FRONT_TOP: f32 = 21.0;
 const FOLDER_FRONT_MARGIN: f32 = 5.0;
 const FOLDER_SHEETS: usize = 2;
 const FOLDER_SHEET_STEP: Vec2 = vec2(4.0, 5.0);
+const OPEN_FOLDER: [Vec2; 6] = [
+    vec2(-1.0, -0.7),
+    vec2(-0.33, -0.7),
+    vec2(-0.1, -0.47),
+    vec2(1.0, -0.47),
+    vec2(1.0, 0.7),
+    vec2(-1.0, 0.7),
+];
 const STILL_DRAWING_MICROSECONDS_PER_FRAME: i64 = 2000;
 const YOUR_SIMULATIONS: &str = "Your simulations";
 const EXAMPLES: &str = "Examples";
 
 pub enum LandingChoice {
     NewSimulation,
+    Open,
     Saved {
         id: String,
         world: Box<World>,
@@ -120,6 +129,7 @@ pub enum LandingChoice {
 #[derive(Clone, Copy)]
 enum Card {
     NewSimulation,
+    Open,
     Saved(usize),
     Example { category: usize, index: usize },
     More { section: Section, hidden: usize },
@@ -323,6 +333,7 @@ impl LandingScreen {
                 None
             }
             Picked::Card(Card::NewSimulation) => Some(LandingChoice::NewSimulation),
+            Picked::Card(Card::Open) => Some(LandingChoice::Open),
             Picked::Card(Card::Saved(index)) => {
                 if let Err(Unopenable::TooNew { app }) = &self.saved[index].preview {
                     self.dialogs.too_new(app);
@@ -498,7 +509,8 @@ impl LandingScreen {
 
     fn cards(&self, section: Section) -> Vec<Card> {
         match section {
-            Section::Yours => std::iter::once(Card::NewSimulation)
+            Section::Yours => [Card::NewSimulation, Card::Open]
+                .into_iter()
                 .chain((0..self.saved.len()).map(Card::Saved))
                 .collect(),
             Section::Examples(category) => (0..self.examples_by_category[category].len())
@@ -514,6 +526,7 @@ impl LandingScreen {
                 "Start from scratch.".to_owned(),
                 rows,
             ),
+            Card::Open => ("Open…".to_owned(), "Pick a saved file.".to_owned(), rows),
             Card::Saved(index) => {
                 let card = &self.saved[index];
                 let (description, description_rows) = match &card.preview {
@@ -551,9 +564,11 @@ impl LandingScreen {
         let colors = Colors::of(self.theme);
         let name_color = match card {
             Card::More { .. } => colors.accent,
-            Card::NewSimulation | Card::Saved(_) | Card::Example { .. } | Card::Folder { .. } => {
-                colors.text
-            }
+            Card::NewSimulation
+            | Card::Open
+            | Card::Saved(_)
+            | Card::Example { .. }
+            | Card::Folder { .. } => colors.text,
         };
         let layout = |text: String, size: f32, color: Color32, max_rows: usize| {
             let mut job = LayoutJob::simple(text, FontId::proportional(size), color, width);
@@ -607,6 +622,7 @@ impl LandingScreen {
                     let made_with = match card {
                         Card::Saved(index) => self.saved[index].made_with(),
                         Card::NewSimulation
+                        | Card::Open
                         | Card::Example { .. }
                         | Card::More { .. }
                         | Card::Folder { .. } => None,
@@ -616,9 +632,10 @@ impl LandingScreen {
                             self.cards(section).get(CARDS_PER_SECTION - 1).copied()
                         }
                         Card::Folder { category } => Some(Card::Example { category, index: 0 }),
-                        card @ (Card::NewSimulation | Card::Saved(_) | Card::Example { .. }) => {
-                            Some(card)
-                        }
+                        card @ (Card::NewSimulation
+                        | Card::Open
+                        | Card::Saved(_)
+                        | Card::Example { .. }) => Some(card),
                     };
                     let mut preview = previewed.and_then(|previewed| {
                         preview_mut(&mut self.saved, &mut self.examples_by_category, previewed)
@@ -651,7 +668,10 @@ impl LandingScreen {
                         thumbnail_size,
                     );
                     match card {
-                        Card::NewSimulation | Card::Saved(_) | Card::Example { .. } => {
+                        Card::NewSimulation
+                        | Card::Open
+                        | Card::Saved(_)
+                        | Card::Example { .. } => {
                             painter.rect_filled(thumbnail, THUMBNAIL_RADIUS, colors.background);
                         }
                         Card::More { .. } | Card::Folder { .. } => {}
@@ -660,6 +680,9 @@ impl LandingScreen {
                     match (card, preview, made_with.as_deref()) {
                         (Card::NewSimulation, _, _) => {
                             paint_plus(&thumbnail_painter, thumbnail, colors.subtext)
+                        }
+                        (Card::Open, _, _) => {
+                            paint_open(&thumbnail_painter, thumbnail, colors.subtext)
                         }
                         (Card::More { .. }, preview, _) => paint_stack(
                             &thumbnail_painter,
@@ -735,7 +758,7 @@ fn preview_mut<'a>(
     card: Card,
 ) -> Option<&'a mut Preview> {
     match card {
-        Card::NewSimulation | Card::More { .. } | Card::Folder { .. } => None,
+        Card::NewSimulation | Card::Open | Card::More { .. } | Card::Folder { .. } => None,
         Card::Saved(index) => saved[index].preview.as_mut().ok(),
         Card::Example { category, index } => {
             Some(&mut examples_by_category[category][index].preview)
@@ -882,6 +905,16 @@ fn paint_plus(painter: &Painter, area: Rect, color: Color32) {
     let stroke = Stroke::new(2.0_f32, color);
     painter.line_segment([center - vec2(arm, 0.0), center + vec2(arm, 0.0)], stroke);
     painter.line_segment([center - vec2(0.0, arm), center + vec2(0.0, arm)], stroke);
+}
+
+fn paint_open(painter: &Painter, area: Rect, color: Color32) {
+    let center = area.center();
+    let arm = area.height() * 0.15;
+    let outline = OPEN_FOLDER
+        .iter()
+        .map(|&corner| center + corner * arm)
+        .collect();
+    painter.add(Shape::closed_line(outline, Stroke::new(2.0_f32, color)));
 }
 
 fn paint_stack(
@@ -1459,16 +1492,18 @@ mod tests {
         assert!(!shown.is_empty() && shown.iter().all(|&a| a == 255));
     }
     #[test]
-    fn your_simulations_come_first_with_the_newest_after_the_new_card() {
+    fn your_simulations_come_first_with_the_newest_after_the_new_and_open_cards() {
         let context = egui::Context::default();
         let mut library = library_with(&["Older", "Newer"]);
         let mut landing = LandingScreen::new(false, ExamplesShown::All);
         let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
         let position = |text| text_position(&output, text).unwrap();
         assert!(position(YOUR_SIMULATIONS).y < position("Getting started").y);
-        let row = ["New simulation", "Newer", "Older"].map(position);
+        let row = ["New simulation", "Open…", "Newer"].map(position);
         assert!(row.iter().all(|card| card.y == row[0].y));
         assert!(row[0].x < row[1].x && row[1].x < row[2].x, "{row:?}");
+        let older = position("Older");
+        assert!(older.y > row[0].y && older.x == row[0].x, "{older:?}");
     }
 
     #[test]
@@ -1487,6 +1522,24 @@ mod tests {
             primary,
         );
         assert!(matches!(choice, Some(LandingChoice::NewSimulation)));
+    }
+
+    #[test]
+    fn the_open_card_asks_for_a_file() {
+        let context = egui::Context::default();
+        let mut library = Library::default();
+        let mut landing = LandingScreen::new(false, ExamplesShown::All);
+        let (output, _) = run_with(&context, &mut landing, &mut library, vec![]);
+        let primary = PointerButton::Primary;
+        let (_, choice) = click_text(
+            &context,
+            &mut landing,
+            &mut library,
+            &output,
+            "Open…",
+            primary,
+        );
+        assert!(matches!(choice, Some(LandingChoice::Open)));
     }
 
     #[test]
@@ -1816,7 +1869,7 @@ mod tests {
             .iter()
             .filter(|name| text_position(&output, name).is_some())
             .count();
-        assert_eq!(shown, CARDS_PER_SECTION - 2);
+        assert_eq!(shown, CARDS_PER_SECTION - 3);
         assert!(text_position(&output, "See all").is_some());
     }
 
