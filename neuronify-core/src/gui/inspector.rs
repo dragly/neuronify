@@ -838,6 +838,11 @@ fn parameters(ui: &mut Ui, chrome: &Chrome, world: &World, entity: Entity) -> bo
     if let Some(stimulus) = Stimulus::of(world, entity) {
         changed |= stimulus.parameters(ui, chrome, world, entity);
     }
+    if let Ok(plasticity) = world.get::<&Plasticity>(entity) {
+        heading(ui, chrome, "Learning", 0.0);
+        let learned = format!("{:.0} %", 100.0 * plasticity.relative());
+        reading(ui, chrome, "Learned strength", learned, 12.5);
+    }
     if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
         heading(ui, chrome, "Parameters", 0.0);
         changed |= parameter(

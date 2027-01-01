@@ -83,6 +83,7 @@ mod v2;
 mod v20;
 mod v21;
 mod v22;
+mod v23;
 mod v3;
 mod v4;
 mod v5;
@@ -92,7 +93,7 @@ mod v8;
 mod v9;
 
 /// The world version that `save` writes.
-pub const WORLD_VERSION: u32 = 22;
+pub const WORLD_VERSION: u32 = 23;
 
 pub const CONTAINER_VERSION: u32 = 19;
 
@@ -132,6 +133,7 @@ const UPGRADES: [Upgrade; WORLD_VERSION as usize - 1] = [
     v20::upgrade_from_v19,
     v21::upgrade_from_v20,
     v22::upgrade_from_v21,
+    v23::upgrade_from_v22,
 ];
 
 pub struct SavedWorld {
@@ -516,6 +518,11 @@ fn read_world(version: u32, body: &[u8]) -> Result<SavedWorld, LoadError> {
         22 => {
             let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
             let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
+            (v22::deserialize(body)?, time, speed)
+        }
+        23 => {
+            let (time, body) = split_f64(body).ok_or(Damage::EndsBeforeTime)?;
+            let (speed, body) = split_f64(body).ok_or(Damage::EndsBeforeSpeed)?;
             (current::deserialize(body)?, time, speed)
         }
         0 => return Err(Damage::WorldVersionZero.into()),
@@ -640,6 +647,18 @@ mod tests {
         inactivation: Milliseconds(25.0),
         recovery: Milliseconds(90.0),
         available: 0.5,
+    };
+    const FIXTURE_PLASTICITY: Plasticity = Plasticity {
+        potentiation: 0.04,
+        depression: 0.05,
+        potentiation_window: Milliseconds(15.0),
+        depression_window: Milliseconds(25.0),
+        ceiling: 1.5,
+        weight: 0.6,
+        arrivals: 0.3,
+        arrived_at: Milliseconds(2490.0),
+        firings: 0.2,
+        fired_at: Milliseconds(2480.0),
     };
     const FIXTURE_SOMA: CompartmentSoma = CompartmentSoma {
         threshold: Millivolts(-25.0),
@@ -1453,7 +1472,10 @@ mod tests {
     #[test]
     fn loads_version_22() {
         let saved = load(include_bytes!("serialization/fixtures/v22.neuronify")).unwrap();
-        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        assert_eq!(
+            composition(&saved.world),
+            composition(&fixture_world_of_version_22())
+        );
         let plateaus: Vec<CalciumPlateau> = saved
             .world
             .query::<&CalciumPlateau>()
@@ -1468,6 +1490,16 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(calcium, [FIXTURE_CALCIUM]);
+        assert_eq!(saved.time, FIXTURE_TIME);
+    }
+
+    #[test]
+    fn loads_version_23() {
+        let saved = load(include_bytes!("serialization/fixtures/v23.neuronify")).unwrap();
+        assert_eq!(composition(&saved.world), composition(&fixture_world()));
+        let learning: Vec<Plasticity> =
+            saved.world.query::<&Plasticity>().iter().copied().collect();
+        assert_eq!(learning, [FIXTURE_PLASTICITY]);
         assert_eq!(saved.time, FIXTURE_TIME);
     }
 
@@ -1743,7 +1775,7 @@ mod tests {
         let body = world_of(&parts).unwrap().bytes;
         let (_, body) = split_f64(body).unwrap();
         let (_, body) = split_f64(body).unwrap();
-        v22::deserialize(body).unwrap()
+        v23::deserialize(body).unwrap()
     }
 
     #[test]
@@ -1859,6 +1891,18 @@ mod tests {
     }
 
     fn fixture_world() -> World {
+        let mut world = fixture_world_of_version_22();
+        let synapse = world
+            .query::<Entity>()
+            .with::<&CurrentSynapse>()
+            .iter()
+            .min_by_key(|entity| entity.id())
+            .unwrap();
+        world.insert_one(synapse, FIXTURE_PLASTICITY).unwrap();
+        world
+    }
+
+    fn fixture_world_of_version_22() -> World {
         let mut world = fixture_world_of_version_21();
         let neuron = |world: &mut World, x: f32| {
             world.spawn((

@@ -28,6 +28,10 @@ pub const BURST_DRAINS: RangeInclusive<NanoamperesPerMillisecond> =
     NanoamperesPerMillisecond(0.0)..=NanoamperesPerMillisecond(1000.0);
 pub const CALCIUM_TIME_CONSTANTS: RangeInclusive<Milliseconds> =
     Milliseconds(0.01)..=Milliseconds(100_000.0);
+pub const LEARNING_STEPS: RangeInclusive<f64> = 0.0..=1.0;
+pub const LEARNING_WINDOWS: RangeInclusive<Milliseconds> = Milliseconds(0.1)..=Milliseconds(1000.0);
+pub const WEIGHT_CEILINGS: RangeInclusive<f64> = 0.0..=10.0;
+pub const TRACES: RangeInclusive<f64> = 0.0..=1e6;
 pub const SYNAPSE_CURRENTS: RangeInclusive<Nanoamperes> =
     Nanoamperes(-1000.0)..=Nanoamperes(1000.0);
 pub const SYNAPSE_TIME_CONSTANTS: RangeInclusive<Milliseconds> =
@@ -167,6 +171,9 @@ pub fn bound(world: &mut World) {
         within(&mut synapse.linear, SYNAPSE_STATES, 0.0);
         synapse.triggers.retain(|time| time.is_finite());
     }
+    for plasticity in world.query_mut::<&mut Plasticity>() {
+        bound_plasticity(plasticity);
+    }
     for synapse in world.query_mut::<&mut ConductanceSynapse>() {
         within(
             &mut synapse.conductance,
@@ -216,6 +223,39 @@ pub fn bound(world: &mut World) {
     crate::note::bound(world);
     crate::stimuli::bound(world);
     crate::measurement::bound(world);
+}
+
+fn bound_plasticity(plasticity: &mut Plasticity) {
+    let default = Plasticity::default();
+    within(
+        &mut plasticity.potentiation,
+        LEARNING_STEPS,
+        default.potentiation,
+    );
+    within(
+        &mut plasticity.depression,
+        LEARNING_STEPS,
+        default.depression,
+    );
+    within(
+        &mut plasticity.potentiation_window,
+        LEARNING_WINDOWS,
+        default.potentiation_window,
+    );
+    within(
+        &mut plasticity.depression_window,
+        LEARNING_WINDOWS,
+        default.depression_window,
+    );
+    within(&mut plasticity.ceiling, WEIGHT_CEILINGS, default.ceiling);
+    within(&mut plasticity.weight, 0.0..=plasticity.ceiling, 0.0);
+    within(&mut plasticity.arrivals, TRACES, 0.0);
+    within(&mut plasticity.firings, TRACES, 0.0);
+    for time in [&mut plasticity.arrived_at, &mut plasticity.fired_at] {
+        if !time.is_finite() {
+            *time = Milliseconds::ZERO;
+        }
+    }
 }
 
 fn bound_neuron(neuron: &mut LeakyNeuron) {
@@ -493,6 +533,31 @@ mod tests {
         let calcium = loaded.get::<&LowThresholdCalcium>(thalamic).unwrap();
         assert_eq!(calcium.recovery, *CALCIUM_TIME_CONSTANTS.start());
         assert_eq!(calcium.available, 1.0);
+    }
+
+    #[test]
+    fn a_crafted_learning_synapse_loads_inside_the_bounds() {
+        let mut world = World::new();
+        let from = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::ZERO);
+        let to = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::X * 10.0);
+        let synapse = crate::elements::spawn_synapse(&mut world, from, to);
+        let crafted = Plasticity {
+            potentiation: f64::NAN,
+            potentiation_window: Milliseconds(-20.0),
+            weight: 50.0,
+            fired_at: Milliseconds(f64::INFINITY),
+            ..Default::default()
+        };
+        world.insert_one(synapse, crafted).unwrap();
+
+        let loaded = load(&saved(&world)).unwrap().world;
+
+        let plasticity = loaded.get::<&Plasticity>(synapse).unwrap();
+        let default = Plasticity::default();
+        assert_eq!(plasticity.potentiation, default.potentiation);
+        assert_eq!(plasticity.potentiation_window, *LEARNING_WINDOWS.start());
+        assert_eq!(plasticity.weight, default.ceiling);
+        assert_eq!(plasticity.fired_at, Milliseconds::ZERO);
     }
 
     #[test]

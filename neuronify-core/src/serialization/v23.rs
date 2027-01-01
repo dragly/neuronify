@@ -1,0 +1,97 @@
+use hecs::{ComponentError, World};
+use neuronify_engine::units::Milliseconds;
+use serde::{Deserialize, Serialize};
+
+pub use super::v22::{
+    AdaptationCurrent, AlternatingCurrent, Annotation, BurstCurrent, Cable, CableState,
+    CalciumPlateau, ChannelId, Compartment, CompartmentSoma, ConductanceSynapse, Connection,
+    ConnectionDirection, ConnectionMode, ConnectionView, CurrentClamp, CurrentSynapse, Deletable,
+    Dendrite, Density, GeneratorDynamics, ImmediateFireSynapse, Label, LeakCurrent, LeakyNeuron,
+    LingeringConductance, Link, Loudspeaker, LowThresholdCalcium, Membrane, MeterSize, Myelin,
+    NeuronDisplay, NeuronType, NodeState, NoteSize, Pattern, PendingEvents, PoissonGenerator,
+    Position, Preparation, Randomness, RatePlot, RateSeries, ReceptiveField, ReceptiveFieldCell,
+    RegularSpikeGenerator, RollingWindow, RowOrder, Script, Selectable, Selected, Sound,
+    SpatialDynamics, SpikeDetector, SpikeTrain, StaticConnectionSource, SynapseState, Temperature,
+    TouchSensor, VisualInput, VoltageMeasurement, VoltageSeries, Voltmeter, VoltmeterRange,
+};
+
+#[cfg(test)]
+schema!(
+    Position,
+    LeakyNeuron,
+    NodeState,
+    LeakCurrent,
+    AdaptationCurrent,
+    CurrentClamp,
+    CurrentSynapse,
+    ImmediateFireSynapse,
+    TouchSensor,
+    GeneratorDynamics,
+    RegularSpikeGenerator,
+    PoissonGenerator,
+    MeterSize,
+    Annotation,
+    NoteSize,
+    StaticConnectionSource,
+    Deletable,
+    Selectable,
+    Voltmeter,
+    VoltageSeries,
+    Connection,
+    Compartment,
+    SpatialDynamics,
+    NeuronType,
+    Dendrite,
+    BurstCurrent,
+    Link,
+    NeuronDisplay,
+    VoltmeterRange,
+    Label,
+    AlternatingCurrent,
+    SpikeDetector,
+    SpikeTrain,
+    RatePlot,
+    RateSeries,
+    Loudspeaker,
+    VisualInput,
+    Myelin,
+    Cable,
+    Membrane,
+    CableState,
+    ConductanceSynapse,
+    SynapseState,
+    Temperature,
+    Randomness,
+    Preparation,
+    ConnectionView,
+    Selected,
+    RowOrder,
+    PendingEvents,
+    CompartmentSoma,
+    ConnectionMode,
+    ReceptiveFieldCell,
+    ConnectionDirection,
+    Script,
+    LingeringConductance,
+    CalciumPlateau,
+    LowThresholdCalcium,
+    Plasticity,
+);
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Plasticity {
+    pub potentiation: f64,
+    pub depression: f64,
+    pub potentiation_window: Milliseconds,
+    pub depression_window: Milliseconds,
+    pub ceiling: f64,
+    pub weight: f64,
+    pub arrivals: f64,
+    pub arrived_at: Milliseconds,
+    pub firings: f64,
+    pub fired_at: Milliseconds,
+}
+
+pub fn upgrade_from_v22(_world: &mut World) -> Result<(), ComponentError> {
+    Ok(())
+}

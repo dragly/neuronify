@@ -198,6 +198,16 @@ fn bent_line(start: Vec3, end: Vec3, bend: f32, trim: f32) -> Vec<Vec3> {
     points
 }
 
+/// How thick a synapse that has learned nothing is drawn, as a fraction of a fully learned one.
+const LEAST_LEARNED: f64 = 0.15;
+
+fn learned_strength(world: &hecs::World, entity: Entity, connection: &Connection) -> f64 {
+    let learned = world
+        .get::<&Plasticity>(entity)
+        .map_or(1.0, |plasticity| plasticity.relative().max(LEAST_LEARNED));
+    connection.strength * learned
+}
+
 /// Paths for the connections drawn as tubes, keyed by connection entity.
 pub fn connection_paths(
     world: &hecs::World,
@@ -236,9 +246,13 @@ pub fn connection_paths(
             };
             let target = world.get::<&Position>(connection.to).ok()?.position;
             let end = glided_end(world, entity, target);
+            let learned = Connection {
+                strength: learned_strength(world, entity, connection),
+                ..connection.clone()
+            };
             Some((
                 entity,
-                path_ending_at(world, connection, end, bend, radii, &coloring)?,
+                path_ending_at(world, &learned, end, bend, radii, &coloring)?,
             ))
         })
         .collect()
@@ -451,6 +465,25 @@ mod tests {
         let path = &paths[&connection];
         let brightness = |color: Vec3| color.x + color.y + color.z;
         assert!(brightness(path.start_color) > brightness(path.end_color));
+    }
+
+    #[test]
+    fn a_synapse_gets_thicker_as_it_learns() {
+        use crate::elements::{spawn_synapse, Element};
+        let mut world = hecs::World::new();
+        let from = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::ZERO);
+        let to = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::new(10.0, 0.0, 0.0));
+        let synapse = spawn_synapse(&mut world, from, to);
+        let mut radius = |weight| {
+            world
+                .insert_one(synapse, Plasticity::starting_at(weight))
+                .unwrap();
+            let palette = Theme::Dark.palette();
+            connection_paths(&world, &HashMap::new(), &palette, Milliseconds::ZERO)[&synapse].radius
+        };
+        assert!(radius(0.0) > 0.0);
+        assert!(radius(0.5) > radius(0.2));
+        assert_eq!(radius(1.0), CONNECTION_RADIUS);
     }
 
     #[test]

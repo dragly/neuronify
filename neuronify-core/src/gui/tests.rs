@@ -5,7 +5,7 @@ use hecs::Entity;
 use super::*;
 use crate::components::{
     CompartmentSoma, Connection, CurrentSynapse, Dendrite, Hertz, Label, LeakyNeuron, Micrometres,
-    Milliseconds, Millivolts, Nanoamperes, NeuronType, NodeState, Seconds,
+    Milliseconds, Millivolts, Nanoamperes, NeuronType, NodeState, Plasticity, Seconds,
 };
 use crate::constants::{DEFAULT_SPEED, STIMULATION_CURRENT};
 use crate::elements::{spawn_compartment, spawn_ending, Element};
@@ -1005,6 +1005,24 @@ fn undoing_a_refractory_period_leaves_the_voltage_alone() {
         harness.world.get::<&NodeState>(neuron).unwrap().voltage,
         Millivolts(-60.0)
     );
+}
+
+#[test]
+fn a_selected_learning_synapse_shows_how_much_it_has_learned() {
+    for learning in [false, true] {
+        let mut world = World::new();
+        let a = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::ZERO);
+        let b = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::X * 10.0);
+        let synapse = crate::elements::spawn_synapse(&mut world, a, b);
+        if learning {
+            world
+                .insert_one(synapse, Plasticity::starting_at(0.4))
+                .unwrap();
+        }
+        let harness = Harness::with(true, world, Some(synapse));
+        assert_eq!(harness.shows("Learned strength"), learning);
+        assert_eq!(harness.shows("40 %"), learning);
+    }
 }
 
 #[test]

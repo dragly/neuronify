@@ -1,7 +1,7 @@
 use hecs::{Component, Entity, EntityBuilder, EntityRef, NoSuchEntity, World};
 use neuronify_engine::{ChannelId, Density};
 
-use super::v22 as copies;
+use super::v23 as copies;
 use crate::components::*;
 use crate::measurement::firing_rate::{RatePlot, RateSeries};
 use crate::measurement::frame::RowOrder;
@@ -82,6 +82,7 @@ schema!(
     LingeringConductance,
     CalciumPlateau,
     LowThresholdCalcium,
+    Plasticity,
 );
 
 pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
@@ -172,6 +173,7 @@ pub fn from_copies(copied: &World) -> Result<World, NoSuchEntity> {
                 ComponentId::LowThresholdCalcium => {
                     convert::<copies::LowThresholdCalcium, LowThresholdCalcium>
                 }
+                ComponentId::Plasticity => convert::<copies::Plasticity, Plasticity>,
             };
             convert(&entity, &mut components);
         }
@@ -281,6 +283,10 @@ same_fields! {
         potassium_reversal, potassium_open
     }
     LowThresholdCalcium { conductance, reversal, threshold, inactivation, recovery, available }
+    Plasticity {
+        potentiation, depression, potentiation_window, depression_window, ceiling, weight,
+        arrivals, arrived_at, firings, fired_at
+    }
 }
 
 same_variants! {

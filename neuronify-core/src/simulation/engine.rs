@@ -390,6 +390,13 @@ impl Fingerprint {
             hash.float(synapse.delay);
             hash.add(synapse.alpha_function as u64);
         });
+        hash.components(world, |hash, plasticity: &Plasticity| {
+            hash.float(plasticity.potentiation);
+            hash.float(plasticity.depression);
+            hash.float(plasticity.potentiation_window);
+            hash.float(plasticity.depression_window);
+            hash.float(plasticity.ceiling);
+        });
         hash.components(world, |_, _: &ImmediateFireSynapse| {});
         hash.components(world, |hash, synapse: &ConductanceSynapse| {
             hash.float(synapse.conductance);
@@ -984,6 +991,10 @@ impl Engine {
                 let Some(source) = self.source_of(connection.from) else {
                     continue;
                 };
+                let learning = world
+                    .get::<&Plasticity>(entity)
+                    .ok()
+                    .map(|plasticity| plasticity.learning());
                 let index = self.network.add_current(Current {
                     site: target.site(),
                     maximum: sign * synapse.maximum_current,
@@ -991,10 +1002,14 @@ impl Engine {
                     alpha: synapse.alpha_function,
                     exponential: synapse.exponential,
                     linear: synapse.linear,
-                    learning: None,
+                    learning,
                 });
                 self.network
                     .connect(source, Target::Current(index), synapse.delay);
+                if let (Some(_), Some(target)) = (learning, self.source_of(connection.to)) {
+                    self.network
+                        .connect(target, Target::Learn(index), Milliseconds::ZERO);
+                }
                 for &time in &synapse.triggers {
                     self.network.schedule(time, Target::Current(index));
                 }
@@ -1215,12 +1230,17 @@ impl Engine {
             }
         }
         for (index, &entity) in self.currents.iter().enumerate() {
+            let state = &self.network.currents[index];
             if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
-                let state = &self.network.currents[index];
                 synapse.exponential = state.exponential;
                 synapse.linear = state.linear;
                 synapse.triggers.clear();
                 synapse.triggers.extend(pending_for(Target::Current(index)));
+            }
+            if let (Some(learning), Ok(mut plasticity)) =
+                (&state.learning, world.get::<&mut Plasticity>(entity))
+            {
+                plasticity.learned(learning);
             }
         }
     }
@@ -1253,11 +1273,16 @@ impl Engine {
             let _ = world.insert_one(ending.entity, state);
         }
         for (index, &entity) in self.currents.iter().enumerate() {
+            let state = &self.network.currents[index];
             if let Ok(mut synapse) = world.get::<&mut CurrentSynapse>(entity) {
-                let state = &self.network.currents[index];
                 synapse.exponential = state.exponential;
                 synapse.linear = state.linear;
                 synapse.triggers = self.network.pending(Target::Current(index));
+            }
+            if let (Some(learning), Ok(mut plasticity)) =
+                (&state.learning, world.get::<&mut Plasticity>(entity))
+            {
+                plasticity.learned(learning);
             }
         }
         self.store_adaptations(world);
@@ -2299,7 +2324,8 @@ mod tests {
         let (neuron, axon, target) = neuron_with_axon(&mut world, 12);
         let poisson = Stimulus::PoissonGenerator.spawn(&mut world, Vec3::X * -5.0);
         world.get::<&mut PoissonGenerator>(poisson).unwrap().rate = Hertz(200.0);
-        crate::elements::spawn_synapse(&mut world, poisson, neuron);
+        let learning = crate::elements::spawn_synapse(&mut world, poisson, neuron);
+        world.insert_one(learning, Plasticity::default()).unwrap();
         let adaptive = Element::AdaptiveNeuron.spawn(&mut world, Vec3::X * 5.0);
         crate::elements::spawn_synapse(&mut world, target, adaptive);
         let mut watched = vec![neuron, target, adaptive];

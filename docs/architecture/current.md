@@ -91,6 +91,14 @@ Most of these defaults can be changed in the inspector:
 - Static connection: a current synapse of 6 nA after 5 ms,
   decaying with 2 ms or as an alpha function, negative from an inhibitory source.
   From a touch sensor, it fires its neurons at once (`ImmediateFireSynapse`).
+- Learning: a static connection with `Plasticity` scales its current by a weight
+  between 0 and its ceiling, changed by spike-timing-dependent plasticity.
+  Each arrival weakens it by 0.0315 times a trace of the neuron's own spikes,
+  and each spike of the neuron strengthens it by 0.03 times a trace of the arrivals,
+  both traces decaying with 20 ms (all-to-all pairs, additive, as in Song, Miller and Abbott 2000).
+  It is drawn thicker the more it has learned.
+  Only the associative learning example has such a synapse, with steps of 0.05 and 0.1,
+  and the editor can't make one yet.
 - Current source: 2 nA, or a sine of 0.3 nA at 50 Hz.
 - Generators: regular ones fire at the exact moment within a step,
   and Poisson ones use a seeded generator whose state is saved.
@@ -133,6 +141,8 @@ and the aim is still to make the models more realistic:
   with ending scales picked rather than derived.
 - Static connections and touch sensors: inject a current or fire directly,
   as in Neuronify 1, rather than opening a conductance.
+- Learning: each pairing changes the weight by several percent of its ceiling,
+  many times faster than in slices, so a few presses are enough to see a synapse learn.
 - Touch pulses on a compartment: timed by an integrate-and-fire formula.
 - Bursting neuron: its plateau is a current that ignores the voltage,
   and the calcium behind it and the potassium conductance are two separate exponentials.
@@ -385,7 +395,7 @@ Older versions read into their own copies of the components,
 or another version's copy where the fields are the same,
 and their upgrades spell out the values they fill in instead of calling app code,
 so a change elsewhere cannot change how an old file loads.
-The upgrades end in the newest version's copies in `serialization/v22.rs`,
+The upgrades end in the newest version's copies in `serialization/v23.rs`,
 which `current::from_copies` turns into the app's components, with one arm for each.
 A test saves every component and reads it back through those copies,
 so it fails when an app component stops saving in the newest format:
@@ -413,6 +423,7 @@ so it fails when an app component stops saving in the newest format:
 | 20 | Adds `Script`, the times at which an element gets pressed. |
 | 21 | Adds `LingeringConductance`, the conductance a removed axon ending left open. |
 | 22 | Adds `CalciumPlateau` and `LowThresholdCalcium`, the currents of the bursting and thalamic neurons. Older files keep `BurstCurrent`. |
+| 23 | Adds `Plasticity`, the learned weight of a static connection and the rule that changes it. |
 
 ## How the camera works
 
@@ -547,7 +558,7 @@ The main components:
 | Compartment | `Compartment`, `NodeState`, `NeuronType`, `SpatialDynamics`, maybe `Dendrite` and `LingeringConductance` |
 | Cable | `Cable`, `Membrane`, maybe `Myelin`, and `CableState` once it has run |
 | Axon ending | `ConductanceSynapse`, `SynapseState` |
-| Static connection | `CurrentSynapse`, or `ImmediateFireSynapse` from a touch sensor |
+| Static connection | `CurrentSynapse`, maybe with `Plasticity`, or `ImmediateFireSynapse` from a touch sensor |
 | Spike input | `GeneratorDynamics` and `TouchSensor`, `RegularSpikeGenerator`, `PoissonGenerator` or `ReceptiveFieldCell` |
 | Picture | `VisualInput`, wired to its receptive fields by a `Connection` without a kind |
 | Current source | `CurrentClamp`, maybe `AlternatingCurrent` |
