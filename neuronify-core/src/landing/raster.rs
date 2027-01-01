@@ -113,7 +113,7 @@ fn blend_triangle(
 fn edge_crossing_at_row(p: Vec2, q: Vec2, y: f32) -> Option<f32> {
     let horizontal = p.y == q.y;
     let spans_row = p.y.min(q.y) <= y && y <= p.y.max(q.y);
-    (!horizontal && spans_row).then(|| p.x + (y - p.y) * (q.x - p.x) / (q.y - p.y))
+    (!horizontal && spans_row).then_some(p.x + (y - p.y) * (q.x - p.x) / (q.y - p.y))
 }
 
 #[cfg(test)]
