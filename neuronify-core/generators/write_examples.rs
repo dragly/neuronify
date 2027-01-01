@@ -7,6 +7,7 @@ use neuronify_core::elements::{
     spawn_cable, spawn_compartment, spawn_ending, spawn_synapse, Element,
 };
 use neuronify_core::measurement::firing_rate::RatePlot;
+use neuronify_core::measurement::voltmeter::VoltmeterRange;
 use neuronify_core::measurement::Meter;
 use neuronify_core::note::drawing::{NOTE_FONT_DATA, NOTE_MARGIN, NOTE_TEXT_HEIGHT};
 use neuronify_core::note::{Annotation, NoteSize};
@@ -20,7 +21,8 @@ use neuronify_core::stimuli::{CurrentClamp, Stimulus};
 use neuronify_core::{
     AdaptationCurrent, Connection, CurrentSynapse, Hertz, Label, LeakCurrent, LeakyNeuron,
     LowThresholdCalcium, MeterSize, Microsiemens, Milliseconds, Millivolts, Nanoamperes,
-    NeuronDisplay, NeuronType, NodeState, Position, Preparation, Setting, SEGMENT_LENGTH,
+    NeuronDisplay, NeuronType, NodeState, Plasticity, Position, Preparation, Setting,
+    SEGMENT_LENGTH,
 };
 
 const CURRENT_DRAWN_AT_FULL_STRENGTH: Nanoamperes = Nanoamperes(6.0);
@@ -233,13 +235,14 @@ impl Sheet {
             .expect("the neuron should have grown dendrites")
     }
 
-    fn voltmeter(&mut self, target: Entity, left: f32, up: f32, width: f32, height: f32) {
+    fn voltmeter(&mut self, target: Entity, left: f32, up: f32, width: f32, height: f32) -> Entity {
         let voltmeter =
             Meter::Voltmeter.spawn_measuring(&mut self.world, target, Sheet::at(left, up));
         *self
             .world
             .get::<&mut MeterSize>(voltmeter)
             .expect("meters spawn with a MeterSize") = MeterSize { width, height };
+        voltmeter
     }
 }
 
@@ -816,6 +819,64 @@ pub fn receptive_fields() -> World {
     sheet.world
 }
 
+const UNLEARNED: f64 = 0.1;
+const BELL_CURRENT: Nanoamperes = Nanoamperes(6.0);
+
+pub fn associative_learning() -> World {
+    let mut sheet = Sheet::new();
+    sheet.text(
+        "A dog's mouth waters at food, but not at the sound of a bell. \
+         Press each touch sensor on its own. Only the food makes the saliva neuron fire.",
+    );
+    let middle = sheet.row(11.0);
+    let saliva = sheet.add(Element::ExcitatoryNeuron, 13.5, middle);
+    sheet.label(saliva, "Saliva");
+    let [bell, food] = [("Bell", 3.5), ("Food", -3.5)].map(|(name, offset)| {
+        let up = middle + offset;
+        let sensor = sheet.add(Element::Stimulus(Stimulus::TouchSensor), 1.5, up);
+        let neuron = sheet.add(Element::ExcitatoryNeuron, 6.5, up);
+        sheet.label(neuron, name);
+        sheet.connect(sensor, neuron);
+        neuron
+    });
+    sheet.synapse(food, saliva, Nanoamperes(3.0));
+    let learning = sheet.synapse(bell, saliva, BELL_CURRENT);
+    sheet
+        .world
+        .get::<&mut Connection>(learning)
+        .expect("synapses and cables spawn with a Connection")
+        .strength = 2.0;
+    let plasticity = Plasticity {
+        potentiation: 0.1,
+        depression: 0.05,
+        ..Plasticity::starting_at(UNLEARNED)
+    };
+    sheet
+        .world
+        .insert_one(learning, plasticity)
+        .expect("the synapse was just spawned");
+    let voltmeter = sheet.voltmeter(saliva, 16.0, middle, 8.0, 5.0);
+    *sheet
+        .world
+        .get::<&mut VoltmeterRange>(voltmeter)
+        .expect("voltmeters spawn with a VoltmeterRange") = VoltmeterRange {
+        minimum: Millivolts(-80.0),
+        maximum: Millivolts(-40.0),
+    };
+    sheet.text(
+        "Now teach it. Press Bell, then Food within a second, and wait a moment. \
+         Repeat this about five times. The synapse from the bell grows thicker each time, \
+         until the bell makes the neuron fire on its own.",
+    );
+    sheet.text(
+        "A synapse that is active just before the neuron fires grows stronger, \
+         and one that is active just after grows weaker. \
+         This is called spike-timing-dependent plasticity. \
+         Open the example again and press Food before Bell to see that nothing is learned.",
+    );
+    sheet.world
+}
+
 pub fn sheets() -> Vec<(&'static str, World)> {
     vec![
         ("adaptation.neuronify", adaptation()),
@@ -832,6 +893,7 @@ pub fn sheets() -> Vec<(&'static str, World)> {
         ("feedback_inhibition.neuronify", feedback_inhibition()),
         ("lateral_inhibition.neuronify", lateral_inhibition()),
         ("receptive_fields.neuronify", receptive_fields()),
+        ("associative_learning.neuronify", associative_learning()),
     ]
 }
 

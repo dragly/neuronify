@@ -305,6 +305,13 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
         name: "Memory",
         examples: &[
             Example {
+                name: "Associative learning",
+                description: "Press the bell and then the food a few times, \
+                    and the neuron learns to fire for the bell alone.",
+                contents: saved!("associative_learning.neuronify"),
+                vetting: Vetting::Unvetted,
+            },
+            Example {
                 name: "Ring attractor",
                 description: "Press a touch sensor and a bump of activity forms on the ring \
                     and stays after you let go. Press another to move it.",

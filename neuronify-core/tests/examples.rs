@@ -20,8 +20,8 @@ use neuronify_core::stimuli::touch_sensor::TouchSensor;
 use neuronify_core::stimuli::visual_input::VisualInput;
 use neuronify_core::stimuli::CurrentClamp;
 use neuronify_core::{
-    Celsius, Connection, Label, LeakyNeuron, Milliseconds, Millivolts, Nanoamperes, Position,
-    Preparation, Seconds, Setting, Temperature, NODE_RADIUS,
+    Celsius, Connection, Label, LeakyNeuron, Milliseconds, Millivolts, Nanoamperes, Plasticity,
+    Position, Preparation, Seconds, Setting, Temperature, NODE_RADIUS,
 };
 
 const PHONE_WIDTH: f32 = 27.0;
@@ -306,6 +306,73 @@ fn the_same_weak_press_makes_a_resting_thalamic_neuron_burst_and_a_held_one_fire
         experiment.spike_counts(Milliseconds(100.0), &neurons),
         [0, 1]
     );
+}
+
+struct Conditioning {
+    experiment: Experiment,
+    bell: Vec3,
+    food: Vec3,
+}
+
+impl Conditioning {
+    fn new() -> Conditioning {
+        let experiment = Experiment::new(write_examples::associative_learning());
+        let sensors = experiment.sensors_from_top();
+        Conditioning {
+            experiment,
+            bell: sensors[0],
+            food: sensors[1],
+        }
+    }
+
+    fn press(&mut self, sensor: Vec3, wait: f64) -> usize {
+        self.experiment
+            .presses(sensor, 1, on_screen(wait), "Saliva")
+    }
+
+    fn learned(&self) -> f64 {
+        let mut query = self.experiment.world.query::<&Plasticity>();
+        let learned = query.iter().next().unwrap().relative();
+        learned
+    }
+}
+
+#[test]
+fn pairing_the_bell_with_food_a_few_times_makes_the_bell_enough_on_its_own() {
+    for gap in [0.3, 0.6, 1.0] {
+        let mut dog = Conditioning::new();
+        assert_eq!(dog.press(dog.bell, 4.0), 0);
+        assert_eq!(dog.press(dog.food, 4.0), 1);
+        for _ in 0..6 {
+            dog.press(dog.bell, gap);
+            dog.press(dog.food, 4.0);
+        }
+        assert_eq!(dog.press(dog.bell, 4.0), 1, "{gap} s apart");
+    }
+}
+
+#[test]
+fn one_pairing_strengthens_the_bell_but_not_enough() {
+    let mut dog = Conditioning::new();
+    let before = dog.learned();
+    dog.press(dog.bell, 0.3);
+    dog.press(dog.food, 4.0);
+    assert!(dog.learned() > before);
+    assert_eq!(dog.press(dog.bell, 4.0), 0);
+}
+
+#[test]
+fn food_before_the_bell_teaches_nothing() {
+    for gap in [0.5, 1.0] {
+        let mut dog = Conditioning::new();
+        let before = dog.learned();
+        for _ in 0..8 {
+            dog.press(dog.food, gap);
+            dog.press(dog.bell, 4.0);
+        }
+        assert!(dog.learned() < before);
+        assert_eq!(dog.press(dog.bell, 4.0), 0);
+    }
 }
 
 #[test]
