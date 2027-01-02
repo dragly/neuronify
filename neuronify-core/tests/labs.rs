@@ -22,7 +22,7 @@ use neuronify_core::stimuli::visual_input::{direction_badge, VisualInput};
 use neuronify_core::stimuli::CurrentClamp;
 use neuronify_core::{
     neuron_type, Connection, ConnectionView, Hertz, Label, LeakyNeuron, Milliseconds, Nanoamperes,
-    NeuronType, Position, Selected, Setting, NODE_RADIUS,
+    NeuronType, Plasticity, Position, Selected, Setting, NODE_RADIUS,
 };
 
 const STEPS_PER_CALL: u32 = 40;
@@ -556,10 +556,11 @@ fn compass_turn_currents_light_nothing_without_a_bump() {
 }
 
 const PHONE_WIDTH: f32 = 27.0;
-const SHEETS: [&str; 3] = [
+const SHEETS: [&str; 4] = [
     "hopfield.neuronify",
     "hopfield_overloaded.neuronify",
     "direction_selectivity.neuronify",
+    SEQUENCE_LEARNING,
 ];
 
 #[test]
@@ -1042,5 +1043,129 @@ fn without_the_inhibitory_partner_of_c_the_right_neuron_between_b_and_c_fires_fo
     assert!(right[1] >= 1.0, "{right:?}");
     for others in [right[0], right[2], right[3]] {
         assert!(10.0 * others <= right[1], "{right:?}");
+    }
+}
+
+const SEQUENCE_LEARNING: &str = "sequence_learning.neuronify";
+const SWEEP: Milliseconds = Milliseconds(100.0);
+
+struct SequenceLab {
+    lab: Lab,
+    cells: Vec<Entity>,
+    sweeps: u32,
+}
+
+impl SequenceLab {
+    fn load() -> SequenceLab {
+        let lab = Lab::load(SEQUENCE_LEARNING);
+        let cells = write_labs::RECEPTORS
+            .iter()
+            .map(|&label| labelled(&lab.world, label))
+            .collect();
+        SequenceLab {
+            lab,
+            cells,
+            sweeps: 0,
+        }
+    }
+
+    fn sweep(&mut self, sweeps: u32) {
+        self.sweeps += sweeps;
+        self.lab.run_until(self.sweeps as f64 * SWEEP);
+    }
+
+    fn turn_around(&mut self) {
+        let world = std::mem::take(&mut self.lab.world);
+        self.lab.world = reversed(world);
+    }
+
+    fn weights(&self, leftward: bool) -> Vec<f64> {
+        self.cells
+            .windows(2)
+            .map(|pair| match leftward {
+                false => (pair[0], pair[1]),
+                true => (pair[1], pair[0]),
+            })
+            .map(|(from, to)| {
+                self.lab
+                    .world
+                    .query::<(&Connection, &Plasticity)>()
+                    .iter()
+                    .find(|(connection, _)| (connection.from, connection.to) == (from, to))
+                    .expect("neighbours are connected both ways")
+                    .1
+                    .relative()
+            })
+            .collect()
+    }
+
+    /// Touches the sensor of a cell before the next sweep reaches it.
+    /// Returns the cells in the order they fire.
+    fn recall(&mut self, cue: &str) -> String {
+        let cell = labelled(&self.lab.world, cue);
+        let sensor = self
+            .lab
+            .world
+            .query::<&Connection>()
+            .iter()
+            .filter(|connection| connection.to == cell)
+            .map(|connection| connection.from)
+            .find(|&from| self.lab.world.satisfies::<&TouchSensor>(from))
+            .expect("the first and last cell have a touch sensor");
+        let finger = self.lab.position(sensor);
+        let pressed = self.lab.time;
+        self.lab.press_until(finger, pressed + TAP_DURATION);
+        self.lab.run_until(pressed + Milliseconds(21.0));
+        let mut fired: Vec<(Milliseconds, usize)> = Vec::new();
+        for (index, &cell) in self.cells.iter().enumerate() {
+            let spikes = self.lab.spike_times(cell);
+            fired.extend(
+                spikes
+                    .into_iter()
+                    .filter(|&time| time >= pressed)
+                    .map(|time| (time, index)),
+            );
+        }
+        fired.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
+        fired
+            .into_iter()
+            .map(|(_, index)| write_labs::RECEPTORS[index])
+            .collect()
+    }
+}
+
+#[test]
+fn a_sweeping_bar_teaches_a_sequence_and_sweeping_back_unlearns_it_and_teaches_the_reverse() {
+    let mut lab = SequenceLab::load();
+    assert_eq!(lab.recall("A"), "A");
+    for (leftward, first, last, sequence) in [
+        (false, "A", "E", "ABCDE"),
+        (true, "E", "A", "EDCBA"),
+        (false, "A", "E", "ABCDE"),
+    ] {
+        lab.sweep(12);
+        let (learned, unlearned) = (lab.weights(leftward), lab.weights(!leftward));
+        assert!(learned.iter().all(|&weight| weight > 0.9), "{learned:?}");
+        assert!(
+            unlearned.iter().all(|&weight| weight < 0.1),
+            "{unlearned:?}"
+        );
+        assert_eq!(lab.recall(first), sequence);
+        lab.sweep(2);
+        assert_eq!(lab.recall(last), last);
+        lab.sweep(1);
+        lab.turn_around();
+    }
+}
+
+#[test]
+fn a_bar_turned_around_weakens_the_old_sequence_before_the_new_one_is_learned() {
+    let mut lab = SequenceLab::load();
+    lab.sweep(12);
+    lab.turn_around();
+    lab.sweep(3);
+    for (old, new) in lab.weights(false).into_iter().zip(lab.weights(true)) {
+        assert!((0.4..0.9).contains(&old), "{old}");
+        assert!((0.2..0.7).contains(&new), "{new}");
     }
 }

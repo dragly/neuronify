@@ -44,6 +44,7 @@ pub struct Terminal {
     pub shape: TerminalShape,
     pub radius: f32,
     pub direction: Vec3,
+    pub color: Vec3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,13 +200,48 @@ fn bent_line(start: Vec3, end: Vec3, bend: f32, trim: f32) -> Vec<Vec3> {
 }
 
 /// How thick a synapse that has learned nothing is drawn, as a fraction of a fully learned one.
-const LEAST_LEARNED: f64 = 0.15;
+const LEAST_LEARNED: f32 = 0.15;
+/// How much of its color a synapse that has learned nothing keeps. The rest is the floor's.
+const LEAST_COLOR: f32 = 0.3;
+const UNLEARNED_TERMINAL_SCALE: f32 = 0.5;
+const LEARNED_TERMINAL_SCALE: f32 = 1.7;
+/// The recent change, as a fraction of the ceiling, that gives a synapse the full color of a change.
+const CLEAR_CHANGE: f32 = 0.05;
 
-fn learned_strength(world: &hecs::World, entity: Entity, connection: &Connection) -> f64 {
-    let learned = world
-        .get::<&Plasticity>(entity)
-        .map_or(1.0, |plasticity| plasticity.relative().max(LEAST_LEARNED));
-    connection.strength * learned
+/// How a learning synapse shows its strength, and whether it just gained or lost some.
+struct Learned {
+    strength: f32,
+    change: f32,
+}
+
+impl Learned {
+    fn of(world: &hecs::World, synapse: Entity) -> Option<Learned> {
+        let strength = world.get::<&Plasticity>(synapse).ok()?.relative();
+        let before = world
+            .get::<&LearningTrail>(synapse)
+            .map_or(strength, |trail| trail.relative);
+        Some(Learned {
+            strength: strength as f32,
+            change: (strength - before) as f32,
+        })
+    }
+
+    fn terminal_scale(&self) -> f32 {
+        UNLEARNED_TERMINAL_SCALE
+            + (LEARNED_TERMINAL_SCALE - UNLEARNED_TERMINAL_SCALE) * self.strength
+    }
+
+    fn color(&self, color: Vec3, palette: &Palette) -> Vec3 {
+        let kept = LEAST_COLOR + (1.0 - LEAST_COLOR) * self.strength;
+        let changed = match self.change > 0.0 {
+            true => strengthened_color(),
+            false => weakened_color(),
+        };
+        palette
+            .floor
+            .lerp(color, kept)
+            .lerp(changed, (self.change.abs() / CLEAR_CHANGE).min(1.0))
+    }
 }
 
 /// Paths for the connections drawn as tubes, keyed by connection entity.
@@ -246,13 +282,10 @@ pub fn connection_paths(
             };
             let target = world.get::<&Position>(connection.to).ok()?.position;
             let end = glided_end(world, entity, target);
-            let learned = Connection {
-                strength: learned_strength(world, entity, connection),
-                ..connection.clone()
-            };
+            let learned = Learned::of(world, entity);
             Some((
                 entity,
-                path_ending_at(world, &learned, end, bend, radii, &coloring)?,
+                learning_path(world, connection, learned, end, bend, radii, &coloring)?,
             ))
         })
         .collect()
@@ -362,6 +395,7 @@ pub fn dangling_path(
             shape: TerminalShape::of(source),
             radius: SOMA_TERMINAL_RADIUS,
             direction: (*end - *before).normalize_or_zero(),
+            color: terminal_color(),
         }),
     })
 }
@@ -376,6 +410,18 @@ pub fn full_terminal_radius(radii: &HashMap<Entity, f32>, target: Entity) -> f32
 fn path_ending_at(
     world: &hecs::World,
     connection: &Connection,
+    end: Option<Vec3>,
+    bend: f32,
+    radii: &HashMap<Entity, f32>,
+    coloring: &Coloring,
+) -> Option<ConnectionPath> {
+    learning_path(world, connection, None, end, bend, radii, coloring)
+}
+
+fn learning_path(
+    world: &hecs::World,
+    connection: &Connection,
+    learned: Option<Learned>,
     end: Option<Vec3>,
     bend: f32,
     radii: &HashMap<Entity, f32>,
@@ -396,18 +442,27 @@ fn path_ending_at(
     let terminal_radius = if from_compartment {
         terminal_radius * (connection.strength as f32).sqrt().max(MIN_TERMINAL_SCALE)
     } else {
-        terminal_radius
+        terminal_radius * learned.as_ref().map_or(1.0, Learned::terminal_scale)
     };
     let trim = match (connection.directional, target_radius) {
         (false, _) => 0.0,
         (true, Some(radius)) => radius + terminal_radius + CLEFT,
-        (true, None) => SYNAPSE_GAP,
+        (true, None) => NODE_RADIUS + terminal_radius + CLEFT,
     };
     let radius = match radii.get(&connection.from) {
         Some(&radius) if from_compartment => radius,
-        _ => (CONNECTION_RADIUS * connection.strength as f32).max(0.05),
+        _ => {
+            let learned = learned
+                .as_ref()
+                .map_or(1.0, |learned| learned.strength.max(LEAST_LEARNED));
+            (CONNECTION_RADIUS * connection.strength as f32 * learned).max(0.05)
+        }
     };
     let (start_color, end_color) = connection_colors(world, from, to, coloring);
+    let shown = |color: Vec3| match &learned {
+        Some(learned) => learned.color(color, coloring.palette),
+        None => color,
+    };
     let points = bent_line(start, end, bend, trim);
     let terminal_direction = match &points[..] {
         [.., before, last] => *last - *before,
@@ -417,12 +472,13 @@ fn path_ending_at(
     Some(ConnectionPath {
         points,
         radius,
-        start_color,
-        end_color,
+        start_color: shown(start_color),
+        end_color: shown(end_color),
         terminal: connection.directional.then_some(Terminal {
             shape: TerminalShape::of(from),
             radius: terminal_radius,
             direction: terminal_direction,
+            color: shown(terminal_color()),
         }),
     })
 }
@@ -441,6 +497,7 @@ mod tests {
                 shape: TerminalShape::Knob,
                 radius: SOMA_TERMINAL_RADIUS,
                 direction: Vec3::X,
+                color: terminal_color(),
             }),
         }
     }
@@ -465,6 +522,51 @@ mod tests {
         let path = &paths[&connection];
         let brightness = |color: Vec3| color.x + color.y + color.z;
         assert!(brightness(path.start_color) > brightness(path.end_color));
+    }
+
+    fn learning_path_at(weight: f64, before: f64) -> ConnectionPath {
+        use crate::elements::{spawn_synapse, Element};
+        let mut world = hecs::World::new();
+        let from = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::ZERO);
+        let to = Element::ExcitatoryNeuron.spawn(&mut world, Vec3::new(10.0, 0.0, 0.0));
+        let synapse = spawn_synapse(&mut world, from, to);
+        let trail = LearningTrail { relative: before };
+        world
+            .insert(synapse, (Plasticity::starting_at(weight), trail))
+            .unwrap();
+        let palette = Theme::Dark.palette();
+        connection_paths(&world, &HashMap::new(), &palette, Milliseconds::ZERO)
+            .remove(&synapse)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_end_of_a_synapse_grows_as_it_learns_without_touching_the_target() {
+        let weak = learning_path_at(0.0, 0.0);
+        let strong = learning_path_at(1.0, 1.0);
+        let radius = |path: &ConnectionPath| path.terminal.unwrap().radius;
+        assert!(radius(&strong) > 3.0 * radius(&weak));
+        for path in [weak, strong] {
+            let end = *path.points.last().unwrap();
+            let gap = end.distance(Vec3::new(10.0, 0.0, 0.0)) - NODE_RADIUS - radius(&path);
+            assert!((gap - CLEFT).abs() < 0.1, "{gap}");
+        }
+    }
+
+    #[test]
+    fn a_synapse_takes_the_color_of_its_change_and_loses_it_once_the_trail_catches_up() {
+        for (before, changed) in [(0.4, strengthened_color()), (0.6, weakened_color())] {
+            let path = learning_path_at(0.5, before);
+            for color in [
+                path.start_color,
+                path.end_color,
+                path.terminal.unwrap().color,
+            ] {
+                assert!(color.distance(changed) < 1e-5);
+            }
+        }
+        let settled = learning_path_at(1.0, 1.0);
+        assert!(settled.terminal.unwrap().color.distance(terminal_color()) < 1e-5);
     }
 
     #[test]

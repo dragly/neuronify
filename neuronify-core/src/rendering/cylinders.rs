@@ -6,7 +6,7 @@ use hecs::{Entity, EntityRef};
 use crate::components::*;
 use crate::constants::RESTING_POTENTIAL;
 use crate::editor::Bead;
-use crate::rendering::colors::{terminal_color, Palette};
+use crate::rendering::colors::Palette;
 use crate::rendering::gpu_types::{CylinderData, Sphere};
 use crate::rendering::paths::{
     ending_path, ending_path_to, ConnectionPath, Terminal, TerminalShape,
@@ -394,8 +394,8 @@ pub fn path_cylinders(path: &ConnectionPath) -> Vec<CylinderData> {
             start_radius: bar.reach(),
             end: end + bar.direction * 0.12,
             end_radius: bar.reach(),
-            start_color: terminal_color(),
-            end_color: terminal_color(),
+            start_color: bar.color,
+            end_color: bar.color,
             _padding: Default::default(),
         });
     }
@@ -571,7 +571,7 @@ mod tests {
     use super::*;
     use crate::constants::MICROMETRES_PER_UNIT;
     use crate::elements::{spawn_cable, spawn_compartment, spawn_ending, spawn_internode};
-    use crate::rendering::colors::Theme;
+    use crate::rendering::colors::{terminal_color, Theme};
     use crate::rendering::paths::connection_paths;
     use crate::rendering::spheres::{collect_spheres, SPINES_PER_CABLE};
 

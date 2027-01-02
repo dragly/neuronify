@@ -705,27 +705,3 @@ fn every_bundled_example_opens_with_its_axons_and_dendrites_at_rest() {
         }
     }
 }
-
-#[test]
-fn a_light_before_the_bell_learns_from_it_and_then_the_bell_is_unlearned_and_can_be_taught_again() {
-    for gap in [0.3, 0.6, 1.0] {
-        let mut experiment = Experiment::new(write_examples::learning_and_unlearning());
-        let [light, bell, food] = experiment.sensors_from_top()[..] else {
-            panic!("expected three sensors");
-        };
-        let mut press = |sensor, wait| experiment.presses(sensor, 1, on_screen(wait), "Saliva");
-        assert_eq!(press(light, 4.0), 0);
-        assert_eq!(press(bell, 4.0), 1);
-        for _ in 0..12 {
-            press(light, gap);
-            press(bell, 3.0);
-        }
-        assert_eq!(press(light, 4.0), 1, "{gap} s apart");
-        assert_eq!(press(bell, 4.0), 0, "{gap} s apart");
-        for _ in 0..8 {
-            press(bell, gap);
-            press(food, 3.0);
-        }
-        assert_eq!(press(bell, 4.0), 1, "{gap} s apart");
-    }
-}

@@ -416,7 +416,7 @@ impl SceneRenderer {
             wires: &wires,
         };
         self.labels.update(application, world, theme, &drawn);
-        self.gauges.update(application, world, &paths, &palette);
+        self.gauges.update(application, world, &palette);
     }
 
     pub fn render(&mut self, data: &mut RenderData) {

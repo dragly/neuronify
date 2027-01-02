@@ -14,8 +14,8 @@ use neuronify_core::stimuli::receptive_field::{ReceptiveField, ReceptiveFieldCel
 use neuronify_core::stimuli::visual_input::{spawn_picture_wire, Pattern, VisualInput};
 use neuronify_core::stimuli::{CurrentClamp, Stimulus};
 use neuronify_core::{
-    Connection, ConnectionView, CurrentSynapse, Deletable, Hertz, Label, MeterSize, Milliseconds,
-    Nanoamperes, NeuronDisplay, NeuronType, Selected, Setting,
+    Connection, ConnectionView, CurrentSynapse, Deletable, Hertz, Label, LeakyNeuron, MeterSize,
+    Milliseconds, Nanoamperes, NeuronDisplay, NeuronType, Plasticity, Selected, Setting,
 };
 
 const CURRENT_DRAWN_AT_FULL_STRENGTH: Nanoamperes = Nanoamperes(2.0);
@@ -30,8 +30,9 @@ const SPIKE_DETECTOR_SIZE: MeterSize = MeterSize {
 const SPIKE_DETECTOR_TIME_RANGE: Milliseconds = Milliseconds(2000.0);
 const COMPASS_SPEED: f64 = 8.0;
 const DIRECTION_SELECTIVITY_SPEED: f64 = 8.0;
+const SEQUENCE_LEARNING_SPEED: f64 = 4.0;
 
-pub fn labs() -> [(&'static str, World, f64); 6] {
+pub fn labs() -> [(&'static str, World, f64); 7] {
     [
         (
             "ring_attractor.neuronify",
@@ -54,6 +55,11 @@ pub fn labs() -> [(&'static str, World, f64); 6] {
             "direction_selectivity.neuronify",
             direction_selectivity(),
             DIRECTION_SELECTIVITY_SPEED,
+        ),
+        (
+            "sequence_learning.neuronify",
+            sequence_learning(),
+            SEQUENCE_LEARNING_SPEED,
         ),
     ]
 }
@@ -508,6 +514,70 @@ impl Sheet {
         neuron
     }
 
+    fn receptive_field(&mut self, picture: Entity, right: f32, up: f32, sideways: f64) -> Entity {
+        let field = self.add(Element::Stimulus(Stimulus::ReceptiveField), right, up);
+        *self
+            .world
+            .get::<&mut ReceptiveFieldCell>(field)
+            .expect("receptive fields spawn with a ReceptiveFieldCell") = ReceptiveFieldCell {
+            field: ReceptiveField::CenterSurround {
+                off_center: false,
+                x: sideways,
+                y: 0.0,
+            },
+            sensitivity: RECEPTIVE_FIELD_SENSITIVITY,
+            ..Default::default()
+        };
+        spawn_picture_wire(&mut self.world, picture, field);
+        field
+    }
+
+    fn spike_detector(&mut self, cells: &[Entity], height: f32, time_range: Milliseconds) {
+        let row = self.row(height) - height / 2.0;
+        let detector = Meter::SpikeDetector.spawn_measuring(
+            &mut self.world,
+            cells[0],
+            Sheet::at((SHEET_WIDTH - DETECTOR_WIDTH) / 2.0, row),
+        );
+        for &cell in &cells[1..] {
+            Meter::SpikeDetector.wire(&mut self.world, cell, detector);
+        }
+        *self
+            .world
+            .get::<&mut MeterSize>(detector)
+            .expect("meters spawn with a MeterSize") = MeterSize {
+            width: DETECTOR_WIDTH,
+            height,
+        };
+        *self
+            .world
+            .get::<&mut RowOrder>(detector)
+            .expect("spike detectors spawn with a RowOrder") = RowOrder::Connection;
+        self.world
+            .get::<&mut SpikeDetector>(detector)
+            .expect("spike detectors spawn with a SpikeDetector")
+            .time_range = time_range;
+    }
+
+    fn learning_synapse(&mut self, from: Entity, to: Entity) {
+        self.world.spawn((
+            Connection {
+                from,
+                to,
+                strength: 2.0,
+                directional: true,
+            },
+            CurrentSynapse {
+                maximum_current: SEQUENCE_CURRENT,
+                tau: Milliseconds(2.0),
+                delay: SEQUENCE_DELAY,
+                ..Default::default()
+            },
+            sequence_rule(),
+            Deletable {},
+        ));
+    }
+
     fn synapse(
         &mut self,
         from: Entity,
@@ -760,24 +830,12 @@ fn direction_selectivity() -> World {
     let mut receptors = Vec::new();
     let mut partners = Vec::new();
     for (index, name) in RECEPTORS.into_iter().enumerate() {
-        let field = sheet.add(
-            Element::Stimulus(Stimulus::ReceptiveField),
+        let field = sheet.receptive_field(
+            picture,
             column(index),
             field_row,
+            (index as f64 - middle as f64) * RECEPTIVE_FIELD_SPACING,
         );
-        *sheet
-            .world
-            .get::<&mut ReceptiveFieldCell>(field)
-            .expect("receptive fields spawn with a ReceptiveFieldCell") = ReceptiveFieldCell {
-            field: ReceptiveField::CenterSurround {
-                off_center: false,
-                x: (index as f64 - middle as f64) * RECEPTIVE_FIELD_SPACING,
-                y: 0.0,
-            },
-            sensitivity: RECEPTIVE_FIELD_SENSITIVITY,
-            ..Default::default()
-        };
-        spawn_picture_wire(&mut sheet.world, picture, field);
         let receptor = sheet.neuron(NeuronType::Excitatory, column(index), receptor_row, name);
         let partner = sheet.neuron(
             NeuronType::Inhibitory,
@@ -817,31 +875,10 @@ fn direction_selectivity() -> World {
         sheet.synapse(right, output, OUTPUT_EXCITATION, fast, Milliseconds(1.0));
         rightward.push(right);
     }
-    let detector_row = sheet.row(DETECTOR_HEIGHT) - DETECTOR_HEIGHT / 2.0;
-    let detector = Meter::SpikeDetector.spawn_measuring(
-        &mut sheet.world,
-        receptors[0],
-        Sheet::at((SHEET_WIDTH - DETECTOR_WIDTH) / 2.0, detector_row),
-    );
-    for &cell in receptors[1..].iter().chain(&rightward).chain([&output]) {
-        Meter::SpikeDetector.wire(&mut sheet.world, cell, detector);
-    }
-    *sheet
-        .world
-        .get::<&mut MeterSize>(detector)
-        .expect("meters spawn with a MeterSize") = MeterSize {
-        width: DETECTOR_WIDTH,
-        height: DETECTOR_HEIGHT,
-    };
-    *sheet
-        .world
-        .get::<&mut RowOrder>(detector)
-        .expect("spike detectors spawn with a RowOrder") = RowOrder::Connection;
-    sheet
-        .world
-        .get::<&mut SpikeDetector>(detector)
-        .expect("spike detectors spawn with a SpikeDetector")
-        .time_range = DETECTOR_TIME_RANGE;
+    let mut listed = receptors;
+    listed.extend(rightward);
+    listed.push(output);
+    sheet.spike_detector(&listed, DETECTOR_HEIGHT, DETECTOR_TIME_RANGE);
     sheet.text(
         "A-B to D-E are each excited by their first receptor \
          and inhibited by the partner of their second. \
@@ -849,5 +886,93 @@ fn direction_selectivity() -> World {
          Tap the arrow on the picture: now the inhibition comes first and vetoes them. \
          At 1 Hz the inhibition fades before the excitation comes.",
     );
+    sheet.world
+}
+
+const SEQUENCE_SPEED: Hertz = Hertz(10.0);
+const SEQUENCE_ZIGZAG: f32 = 5.0;
+const SEQUENCE_FIELD_DROP: f32 = 5.0;
+const SEQUENCE_SENSOR_DROP: f32 = 5.0;
+const SEQUENCE_REFRACTORY_PERIOD: Milliseconds = Milliseconds(40.0);
+const SEQUENCE_CURRENT: Nanoamperes = Nanoamperes(4.0);
+const SEQUENCE_DELAY: Milliseconds = Milliseconds(3.0);
+const SEQUENCE_DETECTOR_HEIGHT: f32 = 5.0;
+const SEQUENCE_DETECTOR_TIME_RANGE: Milliseconds = Milliseconds(300.0);
+
+fn sequence_rule() -> Plasticity {
+    Plasticity {
+        potentiation: 0.2,
+        depression: 0.2,
+        ..Plasticity::starting_at(0.1)
+    }
+}
+
+/// After Xu, Jiang, Poo and Dan (2012), Nature Neuroscience 15, 449–455.
+fn sequence_learning() -> World {
+    let fast = Milliseconds(2.0);
+    let mut sheet = Sheet::new();
+    sheet.text("A bar sweeps past neurons A to E, over and over. Watch the connections grow.");
+    let picture_row = sheet.row(PICTURE_SIZE) - PICTURE_SIZE / 2.0;
+    let picture = sheet.add(
+        Element::Stimulus(Stimulus::VisualInput),
+        SHEET_WIDTH / 2.0,
+        picture_row,
+    );
+    sheet
+        .world
+        .get::<&mut VisualInput>(picture)
+        .expect("visual inputs spawn with a VisualInput")
+        .speed = SEQUENCE_SPEED;
+    let field_row = sheet.row(FIELD_SIZE) - FIELD_SIZE / 2.0;
+    let upper_row = field_row - SEQUENCE_FIELD_DROP;
+    let sensor_row = upper_row - SEQUENCE_SENSOR_DROP;
+    let lower_row = upper_row - SEQUENCE_ZIGZAG;
+    sheet.row(field_row - lower_row);
+    let middle = (RECEPTORS.len() - 1) as f32 / 2.0;
+    let column = |index: usize| SHEET_WIDTH / 2.0 + (index as f32 - middle) * FIELD_STEP;
+    let mut cells = Vec::new();
+    for (index, name) in RECEPTORS.into_iter().enumerate() {
+        let field = sheet.receptive_field(
+            picture,
+            column(index),
+            field_row,
+            (index as f64 - middle as f64) * RECEPTIVE_FIELD_SPACING,
+        );
+        let row = match index % 2 {
+            0 => upper_row,
+            _ => lower_row,
+        };
+        let cell = sheet.neuron(NeuronType::Excitatory, column(index), row, name);
+        sheet
+            .world
+            .get::<&mut LeakyNeuron>(cell)
+            .expect("neurons spawn with a LeakyNeuron")
+            .refractory_period = SEQUENCE_REFRACTORY_PERIOD;
+        sheet.synapse(field, cell, RELAY, fast, Milliseconds::ZERO);
+        cells.push(cell);
+    }
+    for pair in cells.windows(2) {
+        for (from, to) in [(pair[0], pair[1]), (pair[1], pair[0])] {
+            sheet.learning_synapse(from, to);
+        }
+    }
+    for index in [0, cells.len() - 1] {
+        let sensor = sheet.add(
+            Element::Stimulus(Stimulus::TouchSensor),
+            column(index),
+            sensor_row,
+        );
+        sheet.synapse(sensor, cells[index], RELAY, fast, Milliseconds::ZERO);
+    }
+    sheet.spike_detector(
+        &cells,
+        SEQUENCE_DETECTOR_HEIGHT,
+        SEQUENCE_DETECTOR_TIME_RANGE,
+    );
+    sheet.text(
+        "Then touch the sensor below A between two sweeps: A alone replays the sequence. \
+         Now tap the arrow on the picture. The old sequence is unlearned and a new one learned.",
+    );
+    sheet.text("Simplified from Xu and others (2012), who found such recall in rats.");
     sheet.world
 }

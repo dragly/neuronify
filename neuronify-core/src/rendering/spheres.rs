@@ -206,7 +206,7 @@ pub fn path_spheres(path: &ConnectionPath) -> Vec<Sphere> {
             .and_then(|(terminal, &position)| match terminal.shape {
                 TerminalShape::Knob => Some(Sphere {
                     position,
-                    color: terminal_color(),
+                    color: terminal.color,
                     radius: terminal.radius,
                     _padding: Default::default(),
                 }),

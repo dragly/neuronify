@@ -312,10 +312,11 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 vetting: Vetting::Unvetted,
             },
             Example {
-                name: "Learning and unlearning",
-                description: "The neuron learns to fire for a new cue, \
-                    and the old one that now comes too late is unlearned.",
-                contents: saved!("learning_and_unlearning.neuronify"),
+                name: "Sequence learning",
+                description: "A sweeping bar teaches five neurons its path, until the first \
+                    one alone replays it. Turn the bar around, and they unlearn it \
+                    and learn the new path.",
+                contents: saved!("labs/sequence_learning.neuronify"),
                 vetting: Vetting::Unvetted,
             },
             Example {

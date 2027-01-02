@@ -1,0 +1,18 @@
+seconds = 10.0
+runs = ["alone", "sensor 1", "sensor 2"]
+
+[elements]
+"excitatory neuron" = 5
+note = 3
+"receptive field" = 5
+"spike detector" = 1
+synapse = 15
+"touch sensor" = 2
+"visual input" = 1
+
+[spikes]
+"1 A" = [1, 1, 1]
+"2 C" = [1, 1, 1]
+"3 E" = [1, 1, 2]
+"4 B" = [1, 1, 1]
+"5 D" = [1, 1, 1]

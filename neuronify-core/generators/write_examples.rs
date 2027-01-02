@@ -874,39 +874,8 @@ pub fn associative_learning() -> World {
     sheet.learning_synapse(bell, saliva, Nanoamperes(6.0), rule);
     sheet.threshold_voltmeter(saliva, middle);
     sheet.text(
-        "The ring fills as the synapse learns. It gets stronger each time \
+        "The synapse flashes green and grows each time \
          it is active just before the neuron fires.",
-    );
-    sheet.world
-}
-
-const ALREADY_LEARNED: f64 = 0.8;
-
-pub fn learning_and_unlearning() -> World {
-    let mut sheet = Sheet::new();
-    sheet.text(
-        "The neuron already knows the bell. Press Light and quickly Bell, \
-         then pause for a few seconds. Repeat this and watch the two rings.",
-    );
-    let middle = sheet.row(12.5);
-    let saliva = sheet.add(Element::ExcitatoryNeuron, 13.5, middle);
-    sheet.label(saliva, "Saliva");
-    sheet.refractory_period(saliva, Milliseconds(20.0));
-    for (name, offset, learned) in [("Light", 4.3, UNLEARNED), ("Bell", 0.0, ALREADY_LEARNED)] {
-        let cue = sheet.pressed(Element::ExcitatoryNeuron, name, middle + offset);
-        let rule = Plasticity {
-            potentiation: 0.15,
-            depression: 0.22,
-            ..Plasticity::starting_at(learned)
-        };
-        sheet.learning_synapse(cue, saliva, Nanoamperes(10.0), rule);
-    }
-    let food = sheet.pressed(Element::ExcitatoryNeuron, "Food", middle - 4.3);
-    sheet.synapse(food, saliva, Nanoamperes(3.0));
-    sheet.threshold_voltmeter(saliva, middle);
-    sheet.text(
-        "The light learns from the bell. Once the light makes the neuron fire, \
-         the bell comes too late and is unlearned. Press Bell, then Food, to teach it again.",
     );
     sheet.world
 }
@@ -928,10 +897,6 @@ pub fn sheets() -> Vec<(&'static str, World)> {
         ("lateral_inhibition.neuronify", lateral_inhibition()),
         ("receptive_fields.neuronify", receptive_fields()),
         ("associative_learning.neuronify", associative_learning()),
-        (
-            "learning_and_unlearning.neuronify",
-            learning_and_unlearning(),
-        ),
     ]
 }
 

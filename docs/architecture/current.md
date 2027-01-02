@@ -96,11 +96,11 @@ Most of these defaults can be changed in the inspector:
   Each arrival weakens it by 0.0315 times a trace of the neuron's own spikes,
   and each spike of the neuron strengthens it by 0.03 times a trace of the arrivals,
   both traces decaying with 20 ms (all-to-all pairs, additive, as in Song, Miller and Abbott 2000).
-  It is drawn thicker the more it has learned, and a ring around its middle fills with its strength.
-  The part of the ring just gained is green and the part just lost is red,
-  until the `LearningTrail` has caught up (15 ms).
-  Only the associative learning and the learning and unlearning example have such synapses,
-  with steps of 0.05 to 0.22, and the editor can't make one yet.
+  The more it has learned, the thicker and more colorful its line and the larger its end.
+  Line and end turn green when it gains strength and red when it loses some,
+  until the `LearningTrail` has caught up (20 ms).
+  Only the associative learning and the sequence learning example have such synapses,
+  with steps of 0.05 to 0.2, and the editor can't make one yet.
 - Current source: 2 nA, or a sine of 0.3 nA at 50 Hz.
 - Generators: regular ones fire at the exact moment within a step,
   and Poisson ones use a seeded generator whose state is saved.
@@ -145,6 +145,11 @@ and the aim is still to make the models more realistic:
   as in Neuronify 1, rather than opening a conductance.
 - Learning: each pairing changes the weight by several percent of its ceiling,
   many times faster than in slices, so a few presses are enough to see a synapse learn.
+- Sequence learning: after Xu, Jiang, Poo and Dan (2012, Nature Neuroscience 15, 449–455),
+  where a spot moved repeatedly over the visual cortex of rats, and a flash at its start
+  then recalled the order. They reported no recall from the other end and did not train the reverse.
+  Here five neurons connected only to their neighbors, with a refractory period of 40 ms,
+  stand in for the cortex, a touch replaces the flash, and the reverse is learned too.
 - Touch pulses on a compartment: timed by an integrate-and-fire formula.
 - Bursting neuron: its plateau is a current that ignores the voltage,
   and the calcium behind it and the potassium conductance are two separate exponentials.
