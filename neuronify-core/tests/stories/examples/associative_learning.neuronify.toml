@@ -3,7 +3,7 @@ runs = ["alone", "sensor 1", "sensor 2"]
 
 [elements]
 "excitatory neuron" = 3
-note = 3
+note = 2
 synapse = 4
 "touch sensor" = 2
 voltmeter = 1

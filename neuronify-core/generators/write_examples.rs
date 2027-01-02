@@ -197,6 +197,42 @@ impl Sheet {
             .expect("meters spawn with a MeterSize") = MeterSize { width, height };
     }
 
+    fn pressed(&mut self, element: Element, name: &str, up: f32) -> Entity {
+        let sensor = self.add(Element::Stimulus(Stimulus::TouchSensor), 1.5, up);
+        let neuron = self.add(element, 6.5, up);
+        self.label(neuron, name);
+        self.connect(sensor, neuron);
+        neuron
+    }
+
+    fn learning_synapse(
+        &mut self,
+        from: Entity,
+        to: Entity,
+        maximum_current: Nanoamperes,
+        plasticity: Plasticity,
+    ) {
+        let synapse = self.synapse(from, to, maximum_current);
+        self.world
+            .get::<&mut Connection>(synapse)
+            .expect("synapses and cables spawn with a Connection")
+            .strength = 2.0;
+        self.world
+            .insert_one(synapse, plasticity)
+            .expect("the synapse was just spawned");
+    }
+
+    fn threshold_voltmeter(&mut self, target: Entity, up: f32) {
+        let voltmeter = self.voltmeter(target, 16.0, up, 8.0, 5.0);
+        *self
+            .world
+            .get::<&mut VoltmeterRange>(voltmeter)
+            .expect("voltmeters spawn with a VoltmeterRange") = VoltmeterRange {
+            minimum: Millivolts(-80.0),
+            maximum: Millivolts(-40.0),
+        };
+    }
+
     fn position(&self, entity: Entity) -> Vec3 {
         self.world
             .get::<&Position>(entity)
@@ -820,59 +856,57 @@ pub fn receptive_fields() -> World {
 }
 
 const UNLEARNED: f64 = 0.1;
-const BELL_CURRENT: Nanoamperes = Nanoamperes(6.0);
 
 pub fn associative_learning() -> World {
     let mut sheet = Sheet::new();
-    sheet.text(
-        "A dog's mouth waters at food, but not at the sound of a bell. \
-         Press each touch sensor on its own. Only the food makes the saliva neuron fire.",
-    );
+    sheet.text("Press Bell, then Food. Repeat until the bell alone makes the saliva neuron fire.");
     let middle = sheet.row(11.0);
     let saliva = sheet.add(Element::ExcitatoryNeuron, 13.5, middle);
     sheet.label(saliva, "Saliva");
-    let [bell, food] = [("Bell", 3.5), ("Food", -3.5)].map(|(name, offset)| {
-        let up = middle + offset;
-        let sensor = sheet.add(Element::Stimulus(Stimulus::TouchSensor), 1.5, up);
-        let neuron = sheet.add(Element::ExcitatoryNeuron, 6.5, up);
-        sheet.label(neuron, name);
-        sheet.connect(sensor, neuron);
-        neuron
-    });
+    let bell = sheet.pressed(Element::ExcitatoryNeuron, "Bell", middle + 3.5);
+    let food = sheet.pressed(Element::ExcitatoryNeuron, "Food", middle - 3.5);
     sheet.synapse(food, saliva, Nanoamperes(3.0));
-    let learning = sheet.synapse(bell, saliva, BELL_CURRENT);
-    sheet
-        .world
-        .get::<&mut Connection>(learning)
-        .expect("synapses and cables spawn with a Connection")
-        .strength = 2.0;
-    let plasticity = Plasticity {
+    let rule = Plasticity {
         potentiation: 0.1,
         depression: 0.05,
         ..Plasticity::starting_at(UNLEARNED)
     };
-    sheet
-        .world
-        .insert_one(learning, plasticity)
-        .expect("the synapse was just spawned");
-    let voltmeter = sheet.voltmeter(saliva, 16.0, middle, 8.0, 5.0);
-    *sheet
-        .world
-        .get::<&mut VoltmeterRange>(voltmeter)
-        .expect("voltmeters spawn with a VoltmeterRange") = VoltmeterRange {
-        minimum: Millivolts(-80.0),
-        maximum: Millivolts(-40.0),
-    };
+    sheet.learning_synapse(bell, saliva, Nanoamperes(6.0), rule);
+    sheet.threshold_voltmeter(saliva, middle);
     sheet.text(
-        "Now teach it. Press Bell, then Food within a second, and wait a moment. \
-         Repeat this about five times. The synapse from the bell grows thicker each time, \
-         until the bell makes the neuron fire on its own.",
+        "The ring fills as the synapse learns. It gets stronger each time \
+         it is active just before the neuron fires.",
     );
+    sheet.world
+}
+
+const ALREADY_LEARNED: f64 = 0.8;
+
+pub fn learning_and_unlearning() -> World {
+    let mut sheet = Sheet::new();
     sheet.text(
-        "A synapse that is active just before the neuron fires grows stronger, \
-         and one that is active just after grows weaker. \
-         This is called spike-timing-dependent plasticity. \
-         Open the example again and press Food before Bell to see that nothing is learned.",
+        "The neuron already knows the bell. Press Light and quickly Bell, \
+         then pause for a few seconds. Repeat this and watch the two rings.",
+    );
+    let middle = sheet.row(12.5);
+    let saliva = sheet.add(Element::ExcitatoryNeuron, 13.5, middle);
+    sheet.label(saliva, "Saliva");
+    sheet.refractory_period(saliva, Milliseconds(20.0));
+    for (name, offset, learned) in [("Light", 4.3, UNLEARNED), ("Bell", 0.0, ALREADY_LEARNED)] {
+        let cue = sheet.pressed(Element::ExcitatoryNeuron, name, middle + offset);
+        let rule = Plasticity {
+            potentiation: 0.15,
+            depression: 0.22,
+            ..Plasticity::starting_at(learned)
+        };
+        sheet.learning_synapse(cue, saliva, Nanoamperes(10.0), rule);
+    }
+    let food = sheet.pressed(Element::ExcitatoryNeuron, "Food", middle - 4.3);
+    sheet.synapse(food, saliva, Nanoamperes(3.0));
+    sheet.threshold_voltmeter(saliva, middle);
+    sheet.text(
+        "The light learns from the bell. Once the light makes the neuron fire, \
+         the bell comes too late and is unlearned. Press Bell, then Food, to teach it again.",
     );
     sheet.world
 }
@@ -894,6 +928,10 @@ pub fn sheets() -> Vec<(&'static str, World)> {
         ("lateral_inhibition.neuronify", lateral_inhibition()),
         ("receptive_fields.neuronify", receptive_fields()),
         ("associative_learning.neuronify", associative_learning()),
+        (
+            "learning_and_unlearning.neuronify",
+            learning_and_unlearning(),
+        ),
     ]
 }
 

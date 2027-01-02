@@ -312,6 +312,13 @@ pub const EXAMPLE_CATEGORIES: &[ExampleCategory] = &[
                 vetting: Vetting::Unvetted,
             },
             Example {
+                name: "Learning and unlearning",
+                description: "The neuron learns to fire for a new cue, \
+                    and the old one that now comes too late is unlearned.",
+                contents: saved!("learning_and_unlearning.neuronify"),
+                vetting: Vetting::Unvetted,
+            },
+            Example {
                 name: "Ring attractor",
                 description: "Press a touch sensor and a bump of activity forms on the ring \
                     and stays after you let go. Press another to move it.",
