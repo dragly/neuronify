@@ -106,6 +106,18 @@ pub fn burst_gauge_color() -> Vec3 {
     srgb(228, 92, 152)
 }
 
+pub fn learning_gauge_color() -> Vec3 {
+    terminal_color()
+}
+
+pub fn strengthened_color() -> Vec3 {
+    srgb(40, 200, 80)
+}
+
+pub fn weakened_color() -> Vec3 {
+    srgb(235, 60, 30)
+}
+
 pub fn calcium_gauge_color() -> Vec3 {
     srgb(150, 185, 45)
 }

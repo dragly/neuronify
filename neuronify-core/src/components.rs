@@ -334,6 +334,12 @@ impl Plasticity {
     }
 }
 
+/// Where the strength of a learning synapse was a moment ago, so a change can be shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LearningTrail {
+    pub relative: f64,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ImmediateFireSynapse;
 

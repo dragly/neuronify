@@ -96,9 +96,11 @@ Most of these defaults can be changed in the inspector:
   Each arrival weakens it by 0.0315 times a trace of the neuron's own spikes,
   and each spike of the neuron strengthens it by 0.03 times a trace of the arrivals,
   both traces decaying with 20 ms (all-to-all pairs, additive, as in Song, Miller and Abbott 2000).
-  It is drawn thicker the more it has learned.
-  Only the associative learning example has such a synapse, with steps of 0.05 and 0.1,
-  and the editor can't make one yet.
+  It is drawn thicker the more it has learned, and a ring around its middle fills with its strength.
+  The part of the ring just gained is green and the part just lost is red,
+  until the `LearningTrail` has caught up (15 ms).
+  Only the associative learning and the learning and unlearning example have such synapses,
+  with steps of 0.05 to 0.22, and the editor can't make one yet.
 - Current source: 2 nA, or a sine of 0.3 nA at 50 Hz.
 - Generators: regular ones fire at the exact moment within a step,
   and Poisson ones use a seeded generator whose state is saved.
@@ -355,7 +357,7 @@ A save file is a snapshot of the running simulation.
 Besides the settings, it holds the voltages and gates of every point,
 pending spikes and events, generator timers, the random state, velocities,
 the selection, and what each meter shows (about 111 ms for a voltmeter).
-It leaves out `FiringRate`, `Gliding` and what the loudspeakers have heard,
+It leaves out `FiringRate`, `LearningTrail`, `Gliding` and what the loudspeakers have heard,
 and `serialization/current.rs` lists what it keeps:
 
 | Bytes | Content |
