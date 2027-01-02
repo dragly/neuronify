@@ -6,7 +6,7 @@ use hecs::{Entity, World};
 use crate::components::Seconds;
 use crate::note::Link;
 use crate::stimuli::touch_sensor::TouchSensor;
-use crate::stimuli::visual_input::direction_badge_at;
+use crate::stimuli::visual_input::badge_at;
 use crate::tools::Tool;
 
 pub const LASTS: Seconds = Seconds(3.5);
@@ -58,7 +58,9 @@ impl EditHint {
         tool: Tool,
         now: Seconds,
     ) -> bool {
-        let badge = position.and_then(|position| direction_badge_at(world, position));
+        let badge = position
+            .and_then(|position| badge_at(world, position))
+            .map(|(picture, _)| picture);
         let tapped = badge.or(picked.filter(|&picked| acts_on_tap(world, picked)));
         let pressed_again =
             tapped.filter(|&tapped| tool == Tool::Edit && self.selected_at_press == Some(tapped));
@@ -90,7 +92,7 @@ mod tests {
     use super::*;
     use crate::elements::Element;
     use crate::note;
-    use crate::stimuli::visual_input::direction_badge;
+    use crate::stimuli::visual_input::Badge;
     use crate::stimuli::Stimulus;
 
     fn sensor_and_neuron() -> (World, Entity, Entity) {
@@ -151,7 +153,7 @@ mod tests {
     fn only_the_badge_of_a_selected_moving_picture_shows_the_hint() {
         let mut world = World::new();
         let picture = Stimulus::VisualInput.spawn(&mut world, Vec3::ZERO);
-        let badge = direction_badge(Vec3::ZERO);
+        let badge = Badge::Direction.on(Vec3::ZERO);
         let mut hint = EditHint::default();
         hint.press(Some(picture));
         let inside = Some(Vec3::ZERO);

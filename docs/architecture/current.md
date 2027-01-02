@@ -106,6 +106,7 @@ Most of these defaults can be changed in the inspector:
   and Poisson ones use a seeded generator whose state is saved.
   A receptive field is Poisson, at a rate set by how well the moving picture
   wired to it matches the field, and one picture can feed several fields.
+  Badges on the picture reverse it and stop it. A stopped picture is dark and starts over.
 - Adaptation: 0.01 µS towards rest per spike, decaying with 150 ms.
 - Bursting neuron (`CalciumPlateau`): a spike starts a 3 nA plateau current that decays with 20 ms
   and is available again only gradually, recovering with 150 ms,
@@ -430,7 +431,7 @@ so it fails when an app component stops saving in the newest format:
 | 20 | Adds `Script`, the times at which an element gets pressed. |
 | 21 | Adds `LingeringConductance`, the conductance a removed axon ending left open. |
 | 22 | Adds `CalciumPlateau` and `LowThresholdCalcium`, the currents of the bursting and thalamic neurons. Older files keep `BurstCurrent`. |
-| 23 | Adds `Plasticity`, the learned weight of a static connection and the rule that changes it. |
+| 23 | Adds `Plasticity`, the learned weight of a static connection and the rule that changes it. Lets a visual input's picture be stopped, which turns it dark. |
 
 ## How the camera works
 

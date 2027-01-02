@@ -344,12 +344,14 @@ impl From<copies::VisualInput> for VisualInput {
             pattern_angle,
             speed,
             phase,
+            stopped,
         } = copy;
         VisualInput {
             pattern: pattern.into(),
             pattern_angle,
             speed,
             phase,
+            stopped,
         }
     }
 }

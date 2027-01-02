@@ -5,7 +5,7 @@ use hecs::{Entity, World};
 use neuronify_engine::units::Hertz;
 
 use super::{Pattern, VisualInput};
-use super::{PHASE, PICTURE, PICTURE_ANGLE, REVERSE, SPEED};
+use super::{PHASE, PICTURE, PICTURE_ANGLE, REVERSE, SPEED, START, STOP};
 use crate::gui::icons::{linear, Glyph, Icon, CREAM, SINE_STEPS};
 use crate::gui::inspector::{
     self, choice, description, logarithmic_parameter, parameter, row_button,
@@ -65,6 +65,24 @@ pub fn parameters(ui: &mut Ui, chrome: &Chrome, world: &World, entity: Entity) -
         changed = true;
     }
     description(ui, chrome, REVERSE.description);
+    let (setting, icon) = match input.stopped {
+        true => (START, Icon::Play),
+        false => (STOP, Icon::Pause),
+    };
+    if row_button(
+        ui,
+        chrome,
+        inspector::STOP_PICTURE,
+        icon,
+        setting.label,
+        chrome.text,
+    )
+    .clicked()
+    {
+        input.stop_or_start();
+        changed = true;
+    }
+    description(ui, chrome, setting.description);
     ui.add_space(8.0);
     changed |= parameter(
         ui,

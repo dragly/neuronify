@@ -20,8 +20,8 @@ pub const RESOLUTION: usize = 20;
 pub const VISUAL_INPUT_SIZE: f32 = 8.0;
 pub const FRAME_INTERVAL: Milliseconds = Milliseconds(1.0);
 pub const DEFAULT_PICTURE_SPEED: Hertz = Hertz(10.0);
-pub const DIRECTION_BADGE_RADIUS: f32 = 1.0;
-const DIRECTION_BADGE_REACH: f32 = 0.4;
+pub const BADGE_RADIUS: f32 = 1.0;
+const BADGE_REACH: f32 = 0.4;
 pub const PICTURE_SPEEDS: RangeInclusive<Hertz> = Hertz(-1000.0)..=Hertz(1000.0);
 pub const PICTURE_PHASES: RangeInclusive<f64> = 0.0..=1.0;
 
@@ -49,6 +49,16 @@ pub const SPEED: Setting = Setting {
 pub const REVERSE: Setting = Setting {
     label: "Reverse",
     description: "Sends the picture back the way it came.",
+};
+
+pub const STOP: Setting = Setting {
+    label: "Stop",
+    description: "Turns the picture dark, so its receptive fields see nothing.",
+};
+
+pub const START: Setting = Setting {
+    label: "Start",
+    description: "Lets the picture run again from the beginning of its motion.",
 };
 
 pub const PHASE: Setting = Setting {
@@ -108,6 +118,7 @@ pub struct VisualInput {
     pub pattern_angle: f64,
     pub speed: Hertz,
     pub phase: f64,
+    pub stopped: bool,
 }
 
 impl Default for VisualInput {
@@ -117,6 +128,7 @@ impl Default for VisualInput {
             pattern_angle: 0.0,
             speed: DEFAULT_PICTURE_SPEED,
             phase: 0.0,
+            stopped: false,
         }
     }
 }
@@ -131,6 +143,11 @@ pub enum Motion {
 impl VisualInput {
     pub fn reverse(&mut self) {
         self.speed = -self.speed;
+    }
+
+    pub fn stop_or_start(&mut self) {
+        self.stopped = !self.stopped;
+        self.phase = 0.0;
     }
 
     pub fn motion(&self) -> Option<Motion> {
@@ -150,6 +167,9 @@ impl VisualInput {
     }
 
     pub fn picture(&self) -> Vec<f64> {
+        if self.stopped {
+            return vec![0.0; RESOLUTION * RESOLUTION];
+        }
         (0..RESOLUTION)
             .flat_map(|row| (0..RESOLUTION).map(move |column| (column, row)))
             .map(|(column, row)| {
@@ -160,22 +180,38 @@ impl VisualInput {
     }
 }
 
-pub fn direction_badge(center: Vec3) -> Vec3 {
-    Frame::square(center, VISUAL_INPUT_SIZE).corner(Corner::TopRight)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Direction,
+    Stop,
 }
 
-pub fn direction_badge_at(world: &World, position: Vec3) -> Option<Entity> {
+impl Badge {
+    const ALL: [Badge; 2] = [Badge::Direction, Badge::Stop];
+
+    pub fn on(self, center: Vec3) -> Vec3 {
+        let corner = match self {
+            Badge::Direction => Corner::TopRight,
+            Badge::Stop => Corner::TopLeft,
+        };
+        Frame::square(center, VISUAL_INPUT_SIZE).corner(corner)
+    }
+}
+
+pub fn badge_at(world: &World, position: Vec3) -> Option<(Entity, Badge)> {
     world
         .query::<(Entity, &Position, &VisualInput)>()
         .iter()
         .filter(|(_, _, input)| input.motion().is_some())
-        .map(|(picture, center, _)| {
-            let badge = direction_badge(center.position);
-            (picture, badge.with_y(0.0).distance(position.with_y(0.0)))
+        .flat_map(|(picture, center, _)| {
+            Badge::ALL.map(|badge| {
+                let center = badge.on(center.position).with_y(0.0);
+                ((picture, badge), center.distance(position.with_y(0.0)))
+            })
         })
-        .filter(|&(_, distance)| distance < DIRECTION_BADGE_RADIUS + DIRECTION_BADGE_REACH)
+        .filter(|&(_, distance)| distance < BADGE_RADIUS + BADGE_REACH)
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(picture, _)| picture)
+        .map(|(found, _)| found)
 }
 
 pub fn is_picture_wire(world: &World, connection: &Connection) -> bool {
@@ -197,6 +233,9 @@ pub fn spawn_picture_wire(world: &mut World, picture: Entity, cell: Entity) -> E
 
 pub fn advance(world: &mut World, duration: Milliseconds) {
     for input in world.query_mut::<&mut VisualInput>() {
+        if input.stopped {
+            continue;
+        }
         input.phase = (input.phase + input.speed.cycles_in(duration)).rem_euclid(1.0);
     }
 }
@@ -279,6 +318,7 @@ mod tests {
                         pattern_angle: angle,
                         speed,
                         phase: 0.0,
+                        stopped: false,
                     };
                     let phase = 0.3;
                     let step = 0.05 * speed.0.signum();
@@ -306,16 +346,40 @@ mod tests {
     }
 
     #[test]
-    fn the_badge_on_the_top_right_corner_is_found_and_still_pictures_have_none() {
+    fn the_badges_on_the_top_corners_are_found_and_still_pictures_have_none() {
         let mut world = World::new();
         let center = Vec3::new(2.0, 0.0, -3.0);
         let picture = world.spawn((Position { position: center }, VisualInput::default()));
-        let badge = direction_badge(center);
-        assert!(badge.x > center.x && badge.z > center.z);
-        assert_eq!(direction_badge_at(&world, badge), Some(picture));
-        assert_eq!(direction_badge_at(&world, center), None);
+        let [direction, stop] = Badge::ALL.map(|badge| badge.on(center));
+        assert!(direction.x > center.x && direction.z > center.z);
+        assert!(stop.x > center.x && stop.z < center.z);
+        assert_eq!(
+            badge_at(&world, direction),
+            Some((picture, Badge::Direction))
+        );
+        assert_eq!(badge_at(&world, stop), Some((picture, Badge::Stop)));
+        assert_eq!(badge_at(&world, center), None);
         world.get::<&mut VisualInput>(picture).unwrap().speed = Hertz(0.0);
-        assert_eq!(direction_badge_at(&world, badge), None);
+        assert_eq!(badge_at(&world, direction), None);
+        assert_eq!(badge_at(&world, stop), None);
+    }
+
+    #[test]
+    fn a_stopped_picture_is_dark_and_starts_again_from_the_beginning() {
+        let mut picture = VisualInput {
+            speed: Hertz(2.0),
+            phase: 0.5,
+            ..Default::default()
+        };
+        assert!(picture.picture().iter().any(|&brightness| brightness > 0.5));
+        picture.stop_or_start();
+        assert!(picture
+            .picture()
+            .iter()
+            .all(|&brightness| brightness == 0.0));
+        assert_eq!(phase_after(picture.clone(), 0.1), 0.0);
+        picture.stop_or_start();
+        assert!((phase_after(picture, 0.1) - 0.2).abs() < 1e-6);
     }
 
     #[test]

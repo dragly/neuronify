@@ -18,7 +18,7 @@ use neuronify_core::serialization::{load_from_bytes, save, Meta};
 use neuronify_core::simulation::{fire_nearby, step_simulation, Engine};
 use neuronify_core::stimuli::receptive_field::{watched_picture, ReceptiveFieldCell};
 use neuronify_core::stimuli::touch_sensor::TouchSensor;
-use neuronify_core::stimuli::visual_input::{direction_badge, VisualInput};
+use neuronify_core::stimuli::visual_input::{Badge, VisualInput};
 use neuronify_core::stimuli::CurrentClamp;
 use neuronify_core::{
     neuron_type, Connection, ConnectionView, Hertz, Label, LeakyNeuron, Milliseconds, Nanoamperes,
@@ -830,7 +830,11 @@ fn at_speed(mut world: World, speed: Hertz) -> World {
     world
 }
 
-fn reversed(mut world: World) -> World {
+fn reversed(world: World) -> World {
+    tapped(world, Badge::Direction)
+}
+
+fn tapped(mut world: World, badge: Badge) -> World {
     let picture = world
         .query::<&Position>()
         .with::<&VisualInput>()
@@ -839,7 +843,7 @@ fn reversed(mut world: World) -> World {
         .next()
         .expect("the lab has a picture");
     let mut editor = Editor::default();
-    assert!(editor.reverse_picture_at(&mut world, direction_badge(picture)));
+    assert!(editor.tap_badge_at(&mut world, badge.on(picture)));
     world
 }
 
@@ -1074,9 +1078,9 @@ impl SequenceLab {
         self.lab.run_until(self.sweeps as f64 * SWEEP);
     }
 
-    fn turn_around(&mut self) {
+    fn tap(&mut self, badge: Badge) {
         let world = std::mem::take(&mut self.lab.world);
-        self.lab.world = reversed(world);
+        self.lab.world = tapped(world, badge);
     }
 
     fn weights(&self, leftward: bool) -> Vec<f64> {
@@ -1099,7 +1103,7 @@ impl SequenceLab {
             .collect()
     }
 
-    /// Touches the sensor of a cell before the next sweep reaches it.
+    /// Touches the sensor of a cell while the sweep is stopped.
     /// Returns the cells in the order they fire.
     fn recall(&mut self, cue: &str) -> String {
         let cell = labelled(&self.lab.world, cue);
@@ -1115,7 +1119,7 @@ impl SequenceLab {
         let finger = self.lab.position(sensor);
         let pressed = self.lab.time;
         self.lab.press_until(finger, pressed + TAP_DURATION);
-        self.lab.run_until(pressed + Milliseconds(21.0));
+        self.lab.run_until(pressed + SWEEP);
         let mut fired: Vec<(Milliseconds, usize)> = Vec::new();
         for (index, &cell) in self.cells.iter().enumerate() {
             let spikes = self.lab.spike_times(cell);
@@ -1137,7 +1141,15 @@ impl SequenceLab {
 #[test]
 fn a_sweeping_bar_teaches_a_sequence_and_sweeping_back_unlearns_it_and_teaches_the_reverse() {
     let mut lab = SequenceLab::load();
-    assert_eq!(lab.recall("A"), "A");
+    let recall = |lab: &mut SequenceLab, cue| {
+        lab.tap(Badge::Stop);
+        lab.sweep(1);
+        let fired = lab.recall(cue);
+        lab.sweep(2);
+        lab.tap(Badge::Stop);
+        fired
+    };
+    assert_eq!(recall(&mut lab, "A"), "A");
     for (leftward, first, last, sequence) in [
         (false, "A", "E", "ABCDE"),
         (true, "E", "A", "EDCBA"),
@@ -1150,11 +1162,9 @@ fn a_sweeping_bar_teaches_a_sequence_and_sweeping_back_unlearns_it_and_teaches_t
             unlearned.iter().all(|&weight| weight < 0.1),
             "{unlearned:?}"
         );
-        assert_eq!(lab.recall(first), sequence);
-        lab.sweep(2);
-        assert_eq!(lab.recall(last), last);
-        lab.sweep(1);
-        lab.turn_around();
+        assert_eq!(recall(&mut lab, first), sequence);
+        assert_eq!(recall(&mut lab, last), last);
+        lab.tap(Badge::Direction);
     }
 }
 
@@ -1162,7 +1172,7 @@ fn a_sweeping_bar_teaches_a_sequence_and_sweeping_back_unlearns_it_and_teaches_t
 fn a_bar_turned_around_weakens_the_old_sequence_before_the_new_one_is_learned() {
     let mut lab = SequenceLab::load();
     lab.sweep(12);
-    lab.turn_around();
+    lab.tap(Badge::Direction);
     lab.sweep(3);
     for (old, new) in lab.weights(false).into_iter().zip(lab.weights(true)) {
         assert!((0.4..0.9).contains(&old), "{old}");

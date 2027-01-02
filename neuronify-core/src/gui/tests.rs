@@ -1348,6 +1348,21 @@ fn the_reverse_button_turns_the_picture_around_and_undo_turns_it_back() {
 }
 
 #[test]
+fn the_stop_button_stops_the_picture_and_then_offers_to_start_it() {
+    use crate::stimuli::visual_input::VisualInput;
+    let mut world = World::new();
+    let input = Stimulus::VisualInput.spawn(&mut world, Vec3::ZERO);
+    let mut harness = Harness::with(false, world, Some(input));
+    let stopped = |harness: &Harness| harness.world.get::<&VisualInput>(input).unwrap().stopped;
+    assert!(harness.shows(visual_input::STOP.description));
+    harness.click_button(inspector::STOP_PICTURE);
+    assert!(stopped(&harness));
+    assert!(harness.shows(visual_input::START.description));
+    harness.press(Modifiers::COMMAND, Key::Z);
+    assert!(!stopped(&harness));
+}
+
+#[test]
 fn undoing_a_reverse_keeps_where_the_moving_picture_has_got_to() {
     use crate::stimuli::visual_input::VisualInput;
     let mut world = World::new();

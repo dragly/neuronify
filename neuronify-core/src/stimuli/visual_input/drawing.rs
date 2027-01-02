@@ -12,7 +12,7 @@ use crate::rendering::shapes::glyph_color;
 use crate::rendering::tiles::TileShape;
 use crate::stimuli::drawing::{frame_lines, tile_at, tile_in, FRAME_LIFT};
 use crate::stimuli::visual_input::{
-    direction_badge, Motion, VisualInput, DIRECTION_BADGE_RADIUS, RESOLUTION, VISUAL_INPUT_SIZE,
+    Badge, Motion, VisualInput, BADGE_RADIUS, RESOLUTION, VISUAL_INPUT_SIZE,
 };
 
 const TILE_FILL: f32 = 0.475;
@@ -22,6 +22,8 @@ const GLYPH_LIFT: f32 = 0.04;
 const ARROW_HALF_LENGTH: f32 = 0.55;
 const ARROW_HEAD: f32 = 0.3;
 const ARROW_THICKNESS: f32 = 0.12;
+const STOP_HALF_SIZE: f32 = 0.4;
+const START_HALF_SIZE: f32 = 0.5;
 const TURN_RADIUS: f32 = 0.45;
 const TURN_SWEEP: f32 = 1.5 * PI;
 const TURN_STEPS: usize = 12;
@@ -69,17 +71,12 @@ fn badges(world: &World, scene: &mut Scene) {
         let Some(motion) = input.motion() else {
             continue;
         };
-        let base = direction_badge(position.position) + Vec3::Y * FRAME_LIFT;
-        scene.cylinders.push(CylinderData {
-            start: base,
-            start_radius: DIRECTION_BADGE_RADIUS,
-            end: base + Vec3::Y * BADGE_THICKNESS,
-            end_radius: DIRECTION_BADGE_RADIUS,
-            start_color: orange(),
-            end_color: orange(),
-            _padding: Default::default(),
+        let glyph = plate(scene, Badge::Stop.on(position.position));
+        scene.cylinders.push(match input.stopped {
+            true => start_glyph(glyph),
+            false => stop_glyph(glyph),
         });
-        let glyph = base + Vec3::Y * (BADGE_THICKNESS + GLYPH_LIFT);
+        let glyph = plate(scene, Badge::Direction.on(position.position));
         let points = arrow(glyph, motion);
         let [.., before, tip] = points[..] else {
             continue;
@@ -96,6 +93,43 @@ fn badges(world: &World, scene: &mut Scene) {
             ARROW_THICKNESS,
             glyph_color(),
         );
+    }
+}
+
+/// Draws the round plate of a badge and returns where its glyph goes.
+fn plate(scene: &mut Scene, center: Vec3) -> Vec3 {
+    let base = center + Vec3::Y * FRAME_LIFT;
+    scene.cylinders.push(CylinderData {
+        start: base,
+        start_radius: BADGE_RADIUS,
+        end: base + Vec3::Y * BADGE_THICKNESS,
+        end_radius: BADGE_RADIUS,
+        start_color: orange(),
+        end_color: orange(),
+        _padding: Default::default(),
+    });
+    base + Vec3::Y * (BADGE_THICKNESS + GLYPH_LIFT)
+}
+
+/// A cylinder lying down, which looks like a square from above.
+fn stop_glyph(center: Vec3) -> CylinderData {
+    lying(center, STOP_HALF_SIZE, STOP_HALF_SIZE)
+}
+
+/// A cone lying down, which looks like a triangle from above.
+fn start_glyph(center: Vec3) -> CylinderData {
+    lying(center, START_HALF_SIZE, 0.0)
+}
+
+fn lying(center: Vec3, start_radius: f32, end_radius: f32) -> CylinderData {
+    CylinderData {
+        start: center - Vec3::Z * start_radius,
+        start_radius,
+        end: center + Vec3::Z * start_radius,
+        end_radius,
+        start_color: glyph_color(),
+        end_color: glyph_color(),
+        _padding: Default::default(),
     }
 }
 
@@ -148,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn the_badge_arrow_points_the_way_the_picture_moves_and_turns_with_it() {
+    fn the_badges_show_the_way_the_picture_moves_and_whether_it_is_stopped() {
         let mut world = World::new();
         let center = Vec3::new(1.0, 0.0, 2.0);
         let picture = world.spawn((Position { position: center }, VisualInput::default()));
@@ -159,13 +193,20 @@ mod tests {
         };
         let tip_offset = |world: &World| {
             let scene = badged(world);
-            let badge = scene.cylinders[0].start.with_y(0.0);
-            let tip = scene.cylinders[1].end.with_y(0.0);
+            let badge = scene.cylinders[2].start.with_y(0.0);
+            let tip = scene.cylinders[3].end.with_y(0.0);
             tip - badge
         };
         assert!(tip_offset(&world).z > 0.4);
         world.get::<&mut VisualInput>(picture).unwrap().reverse();
         assert!(tip_offset(&world).z < -0.4);
+        let pointed = |world: &World| badged(world).cylinders[1].end_radius == 0.0;
+        assert!(!pointed(&world));
+        world
+            .get::<&mut VisualInput>(picture)
+            .unwrap()
+            .stop_or_start();
+        assert!(pointed(&world));
         world.get::<&mut VisualInput>(picture).unwrap().speed = Hertz(0.0);
         assert!(badged(&world).cylinders.is_empty());
     }

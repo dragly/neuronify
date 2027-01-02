@@ -4106,16 +4106,32 @@ fn a_receptive_field_is_picked_anywhere_on_its_square() {
 
 #[test]
 fn tapping_a_pictures_arrow_turns_it_around_and_undo_turns_it_back() {
-    use crate::stimuli::visual_input::{direction_badge, VisualInput};
+    use crate::stimuli::visual_input::{Badge, VisualInput};
     let mut world = World::new();
     let picture = Stimulus::VisualInput.spawn(&mut world, at(0.0, 0.0));
     let speed = |world: &World| world.get::<&VisualInput>(picture).unwrap().speed;
     let forward = speed(&world);
     let mut editor = editor(Tool::View);
-    assert!(!editor.reverse_picture_at(&mut world, at(0.0, 0.0)));
+    assert!(!editor.tap_badge_at(&mut world, at(0.0, 0.0)));
     assert_eq!(speed(&world), forward);
-    assert!(editor.reverse_picture_at(&mut world, direction_badge(at(0.0, 0.0))));
+    assert!(editor.tap_badge_at(&mut world, Badge::Direction.on(at(0.0, 0.0))));
     assert_eq!(speed(&world), -forward);
     editor.undo(&mut world);
     assert_eq!(speed(&world), forward);
+}
+
+#[test]
+fn tapping_a_pictures_stop_badge_stops_it_and_tapping_again_or_undo_starts_it() {
+    use crate::stimuli::visual_input::{Badge, VisualInput};
+    let mut world = World::new();
+    let picture = Stimulus::VisualInput.spawn(&mut world, at(0.0, 0.0));
+    let stopped = |world: &World| world.get::<&VisualInput>(picture).unwrap().stopped;
+    let badge = Badge::Stop.on(at(0.0, 0.0));
+    let mut editor = editor(Tool::View);
+    assert!(editor.tap_badge_at(&mut world, badge));
+    assert!(stopped(&world));
+    assert!(editor.tap_badge_at(&mut world, badge));
+    assert!(!stopped(&world));
+    editor.undo(&mut world);
+    assert!(stopped(&world));
 }

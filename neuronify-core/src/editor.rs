@@ -20,7 +20,7 @@ use crate::simulation::{touch_sensor_near, Touch};
 use crate::stimuli::receptive_field::{watched_picture, ReceptiveFieldCell, RECEPTIVE_FIELD_SIZE};
 use crate::stimuli::touch_sensor::TouchSensor;
 use crate::stimuli::visual_input::{
-    direction_badge_at, spawn_picture_wire, VisualInput, VISUAL_INPUT_SIZE,
+    badge_at, spawn_picture_wire, Badge, VisualInput, VISUAL_INPUT_SIZE,
 };
 use crate::stimuli::{edge_toward, framed_size, CurrentClamp, GeneratorDynamics, Stimulus};
 use crate::tips::{tip_at, way_out, TipKind};
@@ -799,14 +799,17 @@ impl Editor {
         }
     }
 
-    pub fn reverse_picture_at(&mut self, world: &mut World, position: Vec3) -> bool {
-        let Some(picture) = direction_badge_at(world, position) else {
+    pub fn tap_badge_at(&mut self, world: &mut World, position: Vec3) -> bool {
+        let Some((picture, badge)) = badge_at(world, position) else {
             return false;
         };
         self.settle();
         let before = Snapshot::of(world, picture, Vec::new());
         if let Ok(mut input) = world.get::<&mut VisualInput>(picture) {
-            input.reverse();
+            match badge {
+                Badge::Direction => input.reverse(),
+                Badge::Stop => input.stop_or_start(),
+            }
         }
         if let Some(before) = before {
             self.history.record_snapshot(before);

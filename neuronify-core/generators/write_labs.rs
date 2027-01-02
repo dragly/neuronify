@@ -911,7 +911,7 @@ fn sequence_rule() -> Plasticity {
 fn sequence_learning() -> World {
     let fast = Milliseconds(2.0);
     let mut sheet = Sheet::new();
-    sheet.text("A bar sweeps past neurons A to E, over and over. Watch the connections grow.");
+    sheet.text("A bar sweeps past neurons A to E, over and over. Watch the connections learn the sequence.");
     let picture_row = sheet.row(PICTURE_SIZE) - PICTURE_SIZE / 2.0;
     let picture = sheet.add(
         Element::Stimulus(Stimulus::VisualInput),
@@ -970,8 +970,12 @@ fn sequence_learning() -> World {
         SEQUENCE_DETECTOR_TIME_RANGE,
     );
     sheet.text(
-        "Then touch the sensor below A between two sweeps: A alone replays the sequence. \
-         Now tap the arrow on the picture. The old sequence is unlearned and a new one learned.",
+        "1. Tap the square to stop the sweep, then touch the sensor below A. \
+         A alone replays the sequence.",
+    );
+    sheet.text(
+        "2. Tap the arrow to reverse the sweep, then start it again. The old sequence \
+         is unlearned and the reverse one learned. Stop it and touch the sensor below E.",
     );
     sheet.text("Simplified from Xu and others (2012), who found such recall in rats.");
     sheet.world

@@ -30,6 +30,7 @@ use super::widgets::{close_button, heading, segmented, segmented_width, text_wid
 pub const INSPECTOR_WIDTH: f32 = 296.0;
 pub const DELETE: &str = "inspector_delete";
 pub const REVERSE: &str = "inspector_reverse";
+pub const STOP_PICTURE: &str = "inspector_stop_picture";
 pub const CLOSE: &str = "inspector_close";
 pub const LABEL: &str = "inspector_label";
 const PADDING: i8 = 14;

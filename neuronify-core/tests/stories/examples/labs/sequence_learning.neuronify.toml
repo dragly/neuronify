@@ -3,7 +3,7 @@ runs = ["alone", "sensor 1", "sensor 2"]
 
 [elements]
 "excitatory neuron" = 5
-note = 3
+note = 4
 "receptive field" = 5
 "spike detector" = 1
 synapse = 15
